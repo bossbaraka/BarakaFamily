@@ -405,40 +405,6 @@ fieldset.field .error{margin-top:7px}
 .field.has-error input,.field.has-error select,.field.has-error textarea{border-color:var(--danger);background:var(--danger-soft)}
 .field.has-error .chips,.field.has-error .radio-cards{outline:1px solid var(--danger);outline-offset:5px;border-radius:13px}
 
-/* الأيتام — بطاقة مستقلة لكل يتيم وكل بيان في حقل منفصل */
-.orphans{display:flex;flex-direction:column;gap:12px;margin-top:4px}
-.orphans-empty{
-  border:1px dashed var(--brand-line);border-radius:12px;padding:14px 16px;
-  font-size:12.5px;color:var(--muted);background:var(--surface-2);text-align:center;line-height:1.7;
-}
-.orphan-card{
-  border:1px solid var(--brand-line);background:var(--surface-2);
-  border-radius:13px;padding:14px 14px 4px;
-}
-.orphan-card__head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.orphan-card__title{font-size:12.5px;font-weight:800;color:var(--brand);display:flex;align-items:center;gap:8px}
-.orphan-card__title .n{font-family:var(--mono);font-size:10px;color:var(--gold)}
-.orphan-remove{
-  font-size:11.5px;font-weight:700;color:var(--danger);border:1px solid #EBC6C0;background:#fff;
-  padding:4px 10px;border-radius:8px;cursor:pointer;transition:background .15s ease;
-}
-.orphan-remove:hover{background:var(--danger-soft)}
-.orphan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 14px;padding-bottom:10px}
-.orphan-grid .field:first-child{grid-column:1/-1}
-@media (max-width:640px){.orphan-grid{grid-template-columns:1fr}.orphan-grid .field:first-child{grid-column:auto}}
-.orphan-card .field input[type="text"],.orphan-card .field input[type="date"]{
-  width:100%;min-height:48px;padding:10px 14px;border-radius:11px;font-size:15px;
-  border:1px solid var(--line);background:#FFFCF5;color:var(--ink);
-  transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
-}
-.orphan-card .field input:hover{border-color:#CCC2AC}
-.orphan-card .field input:focus{
-  outline:none;border-color:var(--brand);background:#fff;
-  box-shadow:0 0 0 4px rgba(14,74,57,.11);
-}
-.orphan-card .field.has-error input{border-color:var(--danger);background:var(--danger-soft)}
-.orphan-add{margin-top:12px;align-self:flex-start}
-
 /* بطاقات الاختيار */
 .radio-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .radio-card{
@@ -1137,9 +1103,6 @@ const SCHEMA = [
         text:'يوجد في الأسرة رضّع أو نساء حوامل'},
       {key:'female_headed', label:'', type:'checkbox', required:false, span:2,
         text:'الأسرة تعيلها امرأة (بلا عائل رجل)'},
-      {key:'father_status', label:'حالة الوالد', type:'select', required:true, span:2, options:['على قيد الحياة','شهيد','متوفى'], hint:'اختر حالة الوالد لإظهار قسم الأيتام عند اختيار شهيد أو متوفى.'},
-      {key:'orphan_records', label:'بيانات الأيتام (دون 16 عامًا)', type:'orphans', required:false, span:2,
-        hint:'أضف كل يتيم في بطاقة مستقلة: الاسم، رقم الهوية، تاريخ الميلاد — كل بيان في حقل منفصل. لن تُقبل تواريخ أعمارها 16 عامًا فأكثر.', showIf:(d)=>['شهيد','متوفى'].includes(d.father_status)}
     ]
   },
   {
@@ -1220,7 +1183,6 @@ const state = {
   chapter: 0,
   data: {branch_name:'فرع شرق خان يونس'},
   errors: {},
-  orphanErrors: [],
   maxReached: 0,
   submitting: false,
   lastPayload: null,
@@ -1259,71 +1221,6 @@ function getField(key){
 }
 function getChapter(key){
   return SCHEMA.findIndex(c => (c.fields||[]).some(f=>f.key===key));
-}
-
-/* ---------- الأيتام: كل يتيم بطاقة مستقلة وكل بيان في حقل منفصل ---------- */
-const ORPHAN_FIELDS = [
-  {k:'name', label:'اسم اليتيم', type:'text', placeholder:'مثال: أحمد محمد', maxlength:80},
-  {k:'id_number', label:'رقم الهوية', type:'text', placeholder:'مثال: 901234567', maxlength:20, inputmode:'numeric'},
-  {k:'birth_date', label:'تاريخ الميلاد', type:'date'}
-];
-function emptyOrphan(){ return {name:'', id_number:'', birth_date:''}; }
-function getOrphans(){
-  if(!Array.isArray(state.data.orphan_records)) state.data.orphan_records = normalizeOrphans(state.data.orphan_records);
-  return state.data.orphan_records;
-}
-function orphanAge(bd){
-  const b = new Date(String(bd) + 'T00:00:00Z');
-  if(Number.isNaN(b.getTime())) return null;
-  const now = new Date();
-  let age = now.getUTCFullYear() - b.getUTCFullYear();
-  const m = now.getUTCMonth() - b.getUTCMonth();
-  if(m < 0 || (m === 0 && now.getUTCDate() < b.getUTCDate())) age--;
-  return age;
-}
-/* يحوّل نصًا قديمًا محفوظًا في المسودة بصيغة «اسم | هوية | تاريخ» إلى قائمة كائنات */
-function normalizeOrphans(raw){
-  if(Array.isArray(raw)) return raw.map(o => ({name:String(o&&o.name||''), id_number:String(o&&o.id_number||''), birth_date:String(o&&o.birth_date||'')}));
-  if(typeof raw === 'string' && raw.trim()){
-    return raw.split('\n').map(line => {
-      const parts = line.split('|').map(p => p.trim());
-      return {name:parts[0]||'', id_number:parts[1]||'', birth_date:parts[2]||''};
-    }).filter(o => o.name || o.id_number || o.birth_date);
-  }
-  return [];
-}
-function orphanFieldError(o, field){
-  const name = String(o.name||'').trim();
-  const id = String(o.id_number||'').trim();
-  const bd = String(o.birth_date||'').trim();
-  if(field === 'name'){
-    if(!name) return 'أدخل اسم اليتيم';
-    if(!/^[\p{L}][\p{L}\s-]{1,78}$/u.test(name)) return 'أدخل اسمًا صحيحًا (حرفان على الأقل)';
-    return '';
-  }
-  if(field === 'id_number'){
-    if(!id) return 'أدخل رقم هوية اليتيم';
-    if(!/^[\p{L}\p{N}][\p{L}\p{N}\/-]{3,19}$/u.test(id)) return 'رقم الهوية غير صحيح';
-    return '';
-  }
-  if(field === 'birth_date'){
-    if(!bd) return 'أدخل تاريخ ميلاد اليتيم';
-    const d = new Date(bd + 'T00:00:00Z');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(bd) || Number.isNaN(d.getTime()) || d.toISOString().slice(0,10) !== bd || d > new Date()) return 'أدخل تاريخ ميلاد صحيحًا';
-    const age = orphanAge(bd);
-    if(age == null || age >= 16) return 'عمر اليتيم يجب أن يكون دون 16 عامًا';
-    return '';
-  }
-  return '';
-}
-function orphanBlank(o){
-  return !o || (!String(o.name||'').trim() && !String(o.id_number||'').trim() && !String(o.birth_date||'').trim());
-}
-function setOrphanField(idx, field, value){
-  const list = getOrphans();
-  if(!list[idx]) return;
-  if(list[idx][field] === value) return;
-  list[idx][field] = value;
 }
 function storageGet(key){
   try{ const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
@@ -1405,7 +1302,6 @@ function restoreDraft(){
   if(!state.data.branch_name && d.data && d.data.family_name) state.data.branch_name = d.data.family_name;
   delete state.data.family_name;
   if(state.data.displaced_since === 'قبل 7 أكتوبر 2023') state.data.displaced_since = '';
-  if(state.data.orphan_records != null && !Array.isArray(state.data.orphan_records)) state.data.orphan_records = normalizeOrphans(state.data.orphan_records);
   // زمن البدء يُحتسب من لحظة فتح الاستمارة في هذه الجلسة، لا من عمر المسودة
   state.startedAt = Date.now();
   if(typeof d.chapter === 'number' && d.chapter >= 0 && d.chapter < SCHEMA.length){
@@ -1419,127 +1315,6 @@ function restoreDraft(){
 }
 
 /* ---------- بناء الحقول ---------- */
-function orphansListHTML(){
-  const list = getOrphans();
-  const errs = state.orphanErrors || [];
-  if(!list.length) return '<div class="orphans-empty">لا يوجد أيتام مضافون بعد.</div>';
-  return list.map((o, i) => {
-    const fields = ORPHAN_FIELDS.map(of => {
-      const fid = 'f-orphan-' + i + '-' + of.k;
-      const oerr = (errs[i] && errs[i][of.k]) || '';
-      const extra = (of.maxlength ? ' maxlength="' + of.maxlength + '"' : '') + (of.inputmode ? ' inputmode="' + of.inputmode + '"' : '');
-      return '<div class="field' + (oerr ? ' has-error' : '') + '" data-orphan-field="' + of.k + '">' +
-        '<label for="' + fid + '">' + esc(of.label) + '<span class="req" aria-hidden="true">*</span></label>' +
-        '<input id="' + fid + '" type="' + of.type + '" value="' + esc(o[of.k] || '') + '"' +
-          ' placeholder="' + esc(of.placeholder || '') + '" autocomplete="off"' + extra +
-          (oerr ? ' aria-invalid="true"' : '') + '>' +
-        '<div class="error">' + esc(oerr) + '</div>' +
-      '</div>';
-    }).join('');
-    return '<div class="orphan-card" data-orphan="' + i + '">' +
-      '<div class="orphan-card__head">' +
-        '<span class="orphan-card__title"><span class="n">يتيم ' + (i + 1) + '</span></span>' +
-        '<button type="button" class="orphan-remove" data-orphan-remove="' + i + '">حذف</button>' +
-      '</div>' +
-      '<div class="orphan-grid">' + fields + '</div>' +
-    '</div>';
-  }).join('');
-}
-
-function paintOrphansList(key){
-  const wrap = $('[data-field="' + key + '"]');
-  if(!wrap) return;
-  const list = $('[data-orphans-list]', wrap);
-  if(list) list.innerHTML = orphansListHTML();
-  const box = $('#e-' + key, wrap);
-  if(box) box.textContent = state.errors[key] || '';
-}
-
-function bindOrphans(host){
-  $$('[data-field="orphan_records"]', host).forEach(wrap => {
-    if(wrap.dataset.orphansBound) return;
-    wrap.dataset.orphansBound = '1';
-
-    wrap.addEventListener('input', (e) => {
-      const inp = e.target.closest('input');
-      const card = inp && inp.closest('[data-orphan]');
-      const fld = inp && inp.closest('[data-orphan-field]');
-      if(!inp || !card || !fld) return;
-      setOrphanField(Number(card.dataset.orphan), fld.dataset.orphanField, inp.value);
-      fld.classList.remove('has-error');
-      const eb = $('.error', fld);
-      if(eb) eb.textContent = '';
-      inp.removeAttribute('aria-invalid');
-      if(state.orphanErrors){
-        const i = Number(card.dataset.orphan);
-        if(state.orphanErrors[i]) delete state.orphanErrors[i][fld.dataset.orphanField];
-      }
-      delete state.errors.orphan_records;
-      wrap.classList.remove('has-error');
-      const box = $('#e-orphan_records', wrap);
-      if(box) box.textContent = '';
-      updateProgress();
-      scheduleSave();
-    });
-
-    wrap.addEventListener('blur', (e) => {
-      const inp = e.target.closest('input');
-      const card = inp && inp.closest('[data-orphan]');
-      const fld = inp && inp.closest('[data-orphan-field]');
-      if(!inp || !card || !fld) return;
-      const i = Number(card.dataset.orphan);
-      const o = getOrphans()[i];
-      if(!o) return;
-      const msg = orphanFieldError(o, fld.dataset.orphanField);
-      state.orphanErrors = state.orphanErrors || [];
-      state.orphanErrors[i] = state.orphanErrors[i] || {};
-      const eb = $('.error', fld);
-      if(msg){
-        state.orphanErrors[i][fld.dataset.orphanField] = msg;
-        fld.classList.add('has-error');
-        if(eb) eb.textContent = msg;
-        inp.setAttribute('aria-invalid','true');
-      }else{
-        delete state.orphanErrors[i][fld.dataset.orphanField];
-        fld.classList.remove('has-error');
-        if(eb) eb.textContent = '';
-        inp.removeAttribute('aria-invalid');
-      }
-    }, true);
-
-    wrap.addEventListener('click', (e) => {
-      const addBtn = e.target.closest('[data-orphan-add]');
-      if(addBtn){
-        e.preventDefault();
-        getOrphans().push(emptyOrphan());
-        delete state.errors.orphan_records;
-        paintOrphansList('orphan_records');
-        const cards = $$('.orphan-card', wrap);
-        const last = cards[cards.length - 1];
-        if(last){
-          const first = $('input', last);
-          if(first) first.focus();
-          if(last.scrollIntoView) last.scrollIntoView({behavior:'smooth', block:'nearest'});
-        }
-        updateProgress();
-        scheduleSave();
-        return;
-      }
-      const rmBtn = e.target.closest('[data-orphan-remove]');
-      if(rmBtn){
-        e.preventDefault();
-        const i = Number(rmBtn.dataset.orphanRemove);
-        getOrphans().splice(i, 1);
-        if(state.orphanErrors) state.orphanErrors.splice(i, 1);
-        delete state.errors.orphan_records;
-        paintOrphansList('orphan_records');
-        updateProgress();
-        scheduleSave();
-      }
-    });
-  });
-}
-
 function fieldHTML(f){
   const v = state.data[f.key];
   const hidden = (typeof f.showIf === 'function') && !f.showIf(state.data);
@@ -1595,16 +1370,6 @@ function fieldHTML(f){
         (err ? ' aria-invalid="true"' : '') + '>' + esc(v == null ? '' : v) + '</textarea>' +
       '<div class="hint" id="h-' + f.key + '">' + esc(f.hint || '') + '</div>' +
       '<div class="error" id="e-' + f.key + '">' + esc(err) + '</div>' +
-    '</div>';
-  }
-
-  if(f.type === 'orphans'){
-    return '<div class="field' + span + '" data-field="' + f.key + '"' + hiddenAttr + '>' +
-      '<label>' + esc(f.label) + '</label>' +
-      '<div class="hint" id="h-' + f.key + '">' + esc(f.hint || '') + '</div>' +
-      '<div class="orphans" data-orphans-list>' + orphansListHTML() + '</div>' +
-      '<button type="button" class="btn btn--ghost btn--sm orphan-add" data-orphan-add>+ إضافة يتيم</button>' +
-      '<div class="error" id="e-' + f.key + '">' + esc(state.errors[f.key] || '') + '</div>' +
     '</div>';
   }
 
@@ -1675,7 +1440,6 @@ function renderChapter(){
     host.innerHTML = ch.fields.map(fieldHTML).join('');
   }
   bindFields(host);
-  bindOrphans(host);
   renderRail();
   updateProgress();
   updateButtons();
@@ -1690,7 +1454,6 @@ function bindFields(host){
     const key = el.dataset.field;
     const f = getField(key);
     if(!f) return;
-    if(f.type === 'orphans') return;
 
     $$('input, select, textarea', el).forEach(inp => {
       const evt = (inp.type === 'checkbox' || inp.type === 'radio' || inp.tagName === 'SELECT') ? 'change' : 'input';
@@ -1741,19 +1504,11 @@ function updateConditional(){
     if(!el) return;
     const show = f.showIf(state.data);
     el.hidden = !show;
-    const isOrphans = f.type === 'orphans';
-    const hasVal = isOrphans ? normalizeOrphans(state.data[f.key]).length > 0 : !!state.data[f.key];
-    if(!show && hasVal){
-      state.data[f.key] = isOrphans ? [] : '';
+    if(!show && state.data[f.key]){
+      state.data[f.key] = '';
       delete state.errors[f.key];
-      if(isOrphans){
-        state.orphanErrors = [];
-        const list = $('[data-orphans-list]', el);
-        if(list) list.innerHTML = orphansListHTML();
-      }else{
-        const inp = $('input,select,textarea', el);
-        if(inp && inp.type !== 'checkbox' && inp.type !== 'radio') inp.value = '';
-      }
+      const inp = $('input,select,textarea', el);
+      if(inp && inp.type !== 'checkbox' && inp.type !== 'radio') inp.value = '';
     }
   });
 }
@@ -1859,7 +1614,7 @@ function validateField(key, show){
     if(show) paintError(key, '');
     return true;
   }
-  const v = f.type === 'orphans' ? normalizeOrphans(state.data[key]) : state.data[key];
+  const v = state.data[key];
   let msg = '';
 
   if(f.required){
@@ -1877,26 +1632,6 @@ function validateField(key, show){
   }
 
   if(!msg && f.key === 'birth_date' && v && (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v || new Date(v+'T00:00:00Z')>new Date())) msg = 'أدخل تاريخ ميلاد كاملًا وصحيحًا';
-  if(!msg && f.type === 'orphans'){
-    const list = normalizeOrphans(v);
-    state.data[key] = list;
-    state.orphanErrors = [];
-    let firstBad = '';
-    if(list.length){
-      list.forEach((o, i) => {
-        state.orphanErrors[i] = {};
-        if(orphanBlank(o)) return;
-        ORPHAN_FIELDS.forEach(of => {
-          const em = orphanFieldError(o, of.k);
-          if(em){
-            state.orphanErrors[i][of.k] = em;
-            if(!firstBad) firstBad = em;
-          }
-        });
-      });
-    }
-    if(firstBad) msg = firstBad;
-  }
 
   if(!msg && f.key === 'top_priority' && v){
     const selectedNeeds = Array.isArray(state.data.needs) ? state.data.needs : [];
@@ -1938,16 +1673,6 @@ function validateField(key, show){
 function paintError(key, msg){
   const el = $('[data-field="' + key + '"]');
   if(!el) return;
-  const f = getField(key);
-  if(f && f.type === 'orphans'){
-    const list = $('[data-orphans-list]', el);
-    if(list) list.innerHTML = orphansListHTML();
-    /* لكل حقل داخل البطاقة حالة خطأ مستقلة، فلا نلوّن الحاوية كلها */
-    el.classList.remove('has-error');
-    const box = $('#e-' + key, el);
-    if(box) box.textContent = msg || '';
-    return;
-  }
   el.classList.toggle('has-error', !!msg);
   const box = $('#e-' + key, el);
   if(box) box.textContent = msg || '';
@@ -2094,11 +1819,6 @@ function fmtValue(f, v){
     return '—';
   }
   if(f.type === 'checkbox') return v === true ? 'نعم' : 'لا';
-  if(f.type === 'orphans'){
-    const list = normalizeOrphans(v).filter(o => !orphanBlank(o));
-    if(!list.length) return '—';
-    return list.map((o, i) => 'يتيم ' + (i + 1) + ': ' + [String(o.name||'').trim(), String(o.id_number||'').trim(), String(o.birth_date||'').trim()].filter(Boolean).join(' — ')).join(' / ');
-  }
   if(v === '' || v == null) return '—';
   return String(v);
 }
@@ -2493,7 +2213,6 @@ function bindGlobal(){
   $('#btn-again').addEventListener('click', () => {
     state.data = {branch_name:'فرع شرق خان يونس'};
     state.errors = {};
-    state.orphanErrors = [];
     state.maxReached = 0;
     state.chapter = 0;
     state.lastPayload = null;
@@ -2534,7 +2253,6 @@ function bindGlobal(){
     storageRemove(LS_LOG);
     state.data = {branch_name:'فرع شرق خان يونس'};
     state.errors = {};
-    state.orphanErrors = [];
     state.chapter = 0;
     state.maxReached = 0;
     state.startedAt = 0;
@@ -2550,7 +2268,6 @@ function bindGlobal(){
       storageRemove(LS_DRAFT);
       state.data = {branch_name:'فرع شرق خان يونس'};
       state.errors = {};
-      state.orphanErrors = [];
       state.chapter = 0;
       state.maxReached = 0;
       state.startedAt = 0;
@@ -2570,7 +2287,6 @@ function bindGlobal(){
     const tag = t.tagName.toLowerCase();
     if(tag === 'textarea' || tag === 'select') return;
     if(t.type === 'checkbox' || t.type === 'radio') return;
-    if(t.closest('[data-orphan-field]')) return;
     if(t.closest('[data-field]')){
       e.preventDefault();
       next();

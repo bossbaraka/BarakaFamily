@@ -1,5 +1,5 @@
 const FORM_KEYS = [
-  "full_name", "id_number", "birth_date", "gender", "relation", "phone", "whatsapp", "father_status", "orphan_records",
+  "full_name", "id_number", "birth_date", "gender", "relation", "phone", "whatsapp",
   "alt_contact", "spouse_name", "branch_name", "family_size", "children_under18", "elderly_60plus",
   "persons_disability", "chronic_illness", "infants_or_pregnant", "female_headed",
   "families_in_shelter", "governorate", "city_or_area", "current_displacement_location", "landmark", "shelter_type", "tenure",
@@ -11,7 +11,7 @@ const ACCEPTED_KEYS = new Set([
   ...FORM_KEYS, "ref", "submitted_at", "status", "source", "v", "tz", "started_at", "website",
 ]);
 const REQUIRED = [
-  "full_name", "id_number", "birth_date", "gender", "relation", "phone", "branch_name", "father_status",
+  "full_name", "id_number", "birth_date", "gender", "relation", "phone", "branch_name",
   "family_size", "children_under18", "elderly_60plus", "persons_disability", "chronic_illness",
   "families_in_shelter", "governorate", "city_or_area", "shelter_type", "tenure",
   "displaced_since", "needs", "top_priority", "aid_before",
@@ -23,7 +23,6 @@ const NEED_OPTIONS = [
 ];
 const ENUMS: Record<string, string[]> = {
   gender: ["ذكر", "أنثى"],
-  father_status: ["على قيد الحياة", "شهيد", "متوفى"],
   relation: ["رب الأسرة", "ربة الأسرة", "ابن أو ابنة", "زوج أو زوجة", "أب أو أم", "ممثل عن الأسرة (قريب أو جار)", "معيل لأرملة شهيد (يُدخل بيانات الأرملة)", "أخرى"],
   governorate: ["المحافظة الوسطى", "خان يونس"],
   shelter_type: ["خيمة أو مظلة", "منزل متضرر جزئيًا", "منزل أو شقة سليمة", "إيواء جماعي (مدرسة أو مبنى)", "مع أقارب أو أصدقاء", "بلا مأوى"],
@@ -33,7 +32,7 @@ const ENUMS: Record<string, string[]> = {
   top_priority: NEED_OPTIONS,
 };
 const MAX_LENGTHS: Record<string, number> = {
-  full_name: 80, id_number: 20, birth_date: 10, father_status: 20, orphan_records: 1000, gender: 10, relation: 80, phone: 20, whatsapp: 20,
+  full_name: 80, id_number: 20, birth_date: 10, gender: 10, relation: 80, phone: 20, whatsapp: 20,
   alt_contact: 100, spouse_name: 80, branch_name: 60, family_size: 2, children_under18: 2,
   elderly_60plus: 2, persons_disability: 2, chronic_illness: 2, infants_or_pregnant: 3,
   female_headed: 3, families_in_shelter: 2, governorate: 30, city_or_area: 60, current_displacement_location: 180, landmark: 120,
@@ -171,15 +170,6 @@ Deno.serve(async (request: Request) => {
     if (!isValidPhone(payload.phone) || (payload.whatsapp && !isValidPhone(payload.whatsapp))) return json({ error: "invalid_phone" }, 400, origin);
     const birth = new Date(payload.birth_date + "T00:00:00Z");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.birth_date) || Number.isNaN(birth.getTime()) || birth.toISOString().slice(0, 10) !== payload.birth_date || birth > new Date()) return json({ error: "invalid_birth_date" }, 400, origin);
-    if (payload.orphan_records && !["شهيد", "متوفى"].includes(payload.father_status)) return json({ error: "invalid_orphan_records" }, 400, origin);
-    if (payload.orphan_records && !payload.orphan_records.split("\n").every((line) => {
-      const match = line.match(/^\s*[\p{L}][\p{L}\s-]{1,78}\s*\|\s*[\p{L}\p{N}\/-]{4,20}\s*\|\s*(\d{4}-\d{2}-\d{2})\s*$/u);
-      if (!match) return false;
-      const orphanBirth = new Date(match[1] + "T00:00:00Z");
-      if (Number.isNaN(orphanBirth.getTime()) || orphanBirth.toISOString().slice(0, 10) !== match[1] || orphanBirth > new Date()) return false;
-      const age = new Date().getUTCFullYear() - orphanBirth.getUTCFullYear() - (new Date().getUTCMonth() < orphanBirth.getUTCMonth() || (new Date().getUTCMonth() === orphanBirth.getUTCMonth() && new Date().getUTCDate() < orphanBirth.getUTCDate()) ? 1 : 0);
-      return age < 16;
-    })) return json({ error: "invalid_orphan_records" }, 400, origin);
 
     const selectedNeeds = payload.needs.split(/[،,]/).map((item) => item.trim()).filter(Boolean);
     if (!selectedNeeds.length || selectedNeeds.length > NEED_OPTIONS.length || new Set(selectedNeeds).size !== selectedNeeds.length || selectedNeeds.some((item) => !NEED_OPTIONS.includes(item)) || !selectedNeeds.includes(payload.top_priority)) {
