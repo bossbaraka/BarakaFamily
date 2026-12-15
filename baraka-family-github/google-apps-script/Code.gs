@@ -32,11 +32,12 @@ const COLUMNS = [
   {key:'birth_year', label:'سنة الميلاد', width:90, max:4},
   {key:'gender', label:'الجنس', width:70, max:10},
   {key:'relation', label:'صفة مقدم البيانات', width:150, max:60},
+  {key:'husband_name', label:'اسم الزوج', width:150, max:80},
   {key:'phone', label:'رقم الجوال', width:120, max:20},
   {key:'whatsapp', label:'رقم واتساب', width:120, max:20},
   {key:'email', label:'البريد الإلكتروني', width:180, max:120},
   {key:'alt_contact', label:'وسيلة تواصل بديلة', width:180, max:120},
-  {key:'family_name', label:'اسم العائلة', width:130, max:60},
+  {key:'family_name', label:'اسم الفرع', width:130, max:60},
   {key:'family_size', label:'عدد أفراد الأسرة', width:110, max:3},
   {key:'children_under18', label:'أطفال دون 18', width:100, max:3},
   {key:'elderly_60plus', label:'كبار السن 60+', width:100, max:3},
@@ -96,6 +97,10 @@ function doPost(e) {
     if (missing.length) return json_({ok:false, error:'بعض الحقول الإلزامية ناقصة'});
     if (String(p.consent) !== 'نعم' || String(p.accurate) !== 'نعم') return json_({ok:false, error:'يرجى إكمال الإقرار والموافقة'});
     if (String(p.full_name).trim().length < 3 || String(p.family_name).trim().length > 60) return json_({ok:false, error:'الاسم غير صالح'});
+    const familyNorm = normText_(p.family_name);
+    if (['بركه', 'عايله بركه', 'ال بركه', 'البركه'].indexOf(familyNorm) >= 0) return json_({ok:false, error:'اسم الفرع مطلوب بدلًا من اسم العائلة'});
+    const isWife = String(p.gender) === 'أنثى' && String(p.relation) === 'زوج أو زوجة';
+    if (isWife && !String(p.husband_name || '').trim()) return json_({ok:false, error:'يرجى إدخال اسم الزوج'});
 
     const id = String(p.id_number).trim();
     if (!/^[0-9A-Za-z\-]{4,20}$/.test(id)) return json_({ok:false, error:'رقم الهوية غير صالح'});
@@ -118,14 +123,25 @@ function doPost(e) {
       const data = sheet.getDataRange().getValues();
       const refCol = index_('ref');
       const idCol = index_('id_number');
-      let idDuplicate = false;
+      const nameCol = index_('full_name');
+      const husbandCol = index_('husband_name');
+      const genderCol = index_('gender');
+      const idNorm = normId_(id);
+      const husbandNorm = normText_(p.husband_name);
       for (let i = 1; i < data.length; i++) {
         if (String(data[i][refCol]) === ref) return json_({ok:true, ref:ref, duplicate:true});
-        if (String(data[i][idCol]).trim() === id) idDuplicate = true;
+        if (normId_(data[i][idCol]) === idNorm) return json_({ok:false, error:'رقم الهوية هذا مسجل مسبقًا في قاعدة البيانات'});
+        if (isWife && husbandNorm) {
+          const maleNameMatch = String(data[i][genderCol]) === 'ذكر' && normText_(data[i][nameCol]) === husbandNorm;
+          const husbandMatch = normText_(data[i][husbandCol]) === husbandNorm;
+          if (maleNameMatch || husbandMatch) {
+            return json_({ok:false, error:'لا يمكن تسجيل الزوجة باسمها لأن اسم الزوج مسجل مسبقًا في قاعدة البيانات'});
+          }
+        }
       }
       const row = COLUMNS.map(function (c) {
         if (c.key === 'ref') return ref;
-        if (c.key === 'status') return idDuplicate ? 'مكرر محتمل' : 'جديد';
+        if (c.key === 'status') return 'جديد';
         if (c.key === 'submitted_at') return new Date(submitted);
         let v = p[c.key];
         if (Array.isArray(v)) v = v.join('، ');
@@ -137,7 +153,7 @@ function doPost(e) {
       const last = sheet.getLastRow();
       if (last > 2) sheet.getRange(2, 1, last - 1, COLUMNS.length)
         .sort([{column:index_('submitted_at') + 1, ascending:false}]);
-      return json_({ok:true, ref:ref, duplicate:false, idDuplicate:idDuplicate});
+      return json_({ok:true, ref:ref, duplicate:false});
     } finally {
       lock.releaseLock();
     }
@@ -254,6 +270,21 @@ function sanitize_(value, max) {
   s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   return s.length > max ? s.slice(0, max) : s;
+}
+function normText_(value) {
+  return String(value == null ? '' : value)
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function normId_(value) {
+  return normText_(translateDigits_(value)).replace(/[\s\-/]+/g, '').toUpperCase();
+}
+function translateDigits_(value) {
+  return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, function (d) {
+    const c = d.codePointAt(0);
+    return String(c >= 0x06f0 ? c - 0x06f0 : c - 0x0660);
+  });
 }
 function safeCell_(value) {
   const s = String(value == null ? '' : value);

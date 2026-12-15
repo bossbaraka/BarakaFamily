@@ -1,5 +1,5 @@
 const FORM_KEYS = [
-  "full_name", "id_number", "birth_year", "gender", "relation", "phone", "whatsapp", "email",
+  "full_name", "id_number", "birth_year", "gender", "relation", "husband_name", "phone", "whatsapp", "email",
   "alt_contact", "family_name", "family_size", "children_under18", "elderly_60plus",
   "persons_disability", "chronic_illness", "infants_or_pregnant", "female_headed",
   "families_in_shelter", "governorate", "city_or_area", "current_displacement_location", "landmark", "shelter_type", "tenure",
@@ -32,7 +32,7 @@ const ENUMS: Record<string, string[]> = {
   top_priority: NEED_OPTIONS,
 };
 const MAX_LENGTHS: Record<string, number> = {
-  full_name: 80, id_number: 20, birth_year: 4, gender: 10, relation: 80, phone: 20, whatsapp: 20,
+  full_name: 80, id_number: 20, birth_year: 4, gender: 10, relation: 80, husband_name: 80, phone: 20, whatsapp: 20,
   email: 80, alt_contact: 100, family_name: 60, family_size: 2, children_under18: 2,
   elderly_60plus: 2, persons_disability: 2, chronic_illness: 2, infants_or_pregnant: 3,
   female_headed: 3, families_in_shelter: 2, governorate: 30, city_or_area: 60, current_displacement_location: 180, landmark: 120,
@@ -93,9 +93,32 @@ function normalizeDigits(value: string): string {
 function normalizeText(value: string, maxLength: number): string {
   return value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
+const ARABIC_FOLD: Record<string, string> = {
+  "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي",
+};
+function foldArabic(value: string): string {
+  return value
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱىةؤئ]/g, (ch) => ARABIC_FOLD[ch] || ch);
+}
+function normalizeArabic(value: string): string {
+  return foldArabic(value).replace(/\s+/g, " ").trim().toLowerCase();
+}
+function normalizeIdNumber(value: string): string {
+  return foldArabic(normalizeDigits(value)).replace(/[\s\-/]+/g, "").toUpperCase();
+}
+const FAMILY_NAME_REJECTED = new Set(["بركه", "عايله بركه", "ال بركه", "البركه"]);
 function isValidPhone(value: string): boolean {
   const compact = normalizeDigits(value).replace(/[\s()\-]/g, "");
   return /^\+?[0-9]{7,15}$/.test(compact);
+}
+async function restQuery(supabaseUrl: string, serviceKey: string, path: string): Promise<any[]> {
+  const result = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, Accept: "application/json" },
+  });
+  if (!result.ok) throw new Error("lookup_failed");
+  const data = await result.json();
+  return Array.isArray(data) ? data : [];
 }
 async function consumeRateLimit(request: Request, supabaseUrl: string, serviceKey: string): Promise<boolean> {
   const forwarded = request.headers.get("cf-connecting-ip") || request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
@@ -167,6 +190,39 @@ Deno.serve(async (request: Request) => {
     if (!isValidPhone(payload.phone) || (payload.whatsapp && !isValidPhone(payload.whatsapp))) return json({ error: "invalid_phone" }, 400, origin);
     if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(payload.email)) return json({ error: "invalid_email" }, 400, origin);
 
+    if (FAMILY_NAME_REJECTED.has(normalizeArabic(payload.family_name))) {
+      return json({ error: "invalid_family_name" }, 400, origin);
+    }
+    if (payload.gender === "أنثى" && payload.relation === "زوج أو زوجة" && !payload.husband_name) {
+      return json({ error: "husband_required" }, 400, origin);
+    }
+
+    const idNorm = normalizeIdNumber(payload.id_number);
+    const existingById = await restQuery(
+      supabaseUrl,
+      serviceKey,
+      `baraka_family_submissions?select=id&id_number_norm=eq.${encodeURIComponent(idNorm)}&limit=1`,
+    ).catch(() => null);
+    if (existingById === null) return json({ error: "submission_failed" }, 500, origin);
+    if (existingById.length > 0) return json({ error: "duplicate_id" }, 409, origin);
+
+    const husbandNorm = normalizeArabic(payload.husband_name);
+    if (payload.gender === "أنثى" && husbandNorm) {
+      const encoded = encodeURIComponent(husbandNorm);
+      const byFullName = await restQuery(
+        supabaseUrl,
+        serviceKey,
+        `baraka_family_submissions?select=id&full_name_norm=eq.${encoded}&payload->>gender=eq.${encodeURIComponent("ذكر")}&limit=1`,
+      ).catch(() => null);
+      const byHusbandName = await restQuery(
+        supabaseUrl,
+        serviceKey,
+        `baraka_family_submissions?select=id&husband_name_norm=eq.${encoded}&limit=1`,
+      ).catch(() => null);
+      if (byFullName === null || byHusbandName === null) return json({ error: "submission_failed" }, 500, origin);
+      if (byFullName.length > 0 || byHusbandName.length > 0) return json({ error: "wife_under_husband" }, 409, origin);
+    }
+
     const selectedNeeds = payload.needs.split(/[،,]/).map((item) => item.trim()).filter(Boolean);
     if (!selectedNeeds.length || selectedNeeds.length > NEED_OPTIONS.length || new Set(selectedNeeds).size !== selectedNeeds.length || selectedNeeds.some((item) => !NEED_OPTIONS.includes(item)) || !selectedNeeds.includes(payload.top_priority)) {
       return json({ error: "invalid_needs" }, 400, origin);
@@ -181,8 +237,13 @@ Deno.serve(async (request: Request) => {
       headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({ ref: input.ref, submitted_at: now, payload }),
     });
-    if (insertResponse.status === 409) return json({ ok: true, duplicate: true, ref: input.ref }, 200, origin);
-    if (!insertResponse.ok) return json({ error: "submission_failed" }, 500, origin);
+    if (!insertResponse.ok) {
+      const errText = await insertResponse.text().catch(() => "");
+      if (errText.includes("wife_under_husband")) return json({ error: "wife_under_husband" }, 409, origin);
+      if (errText.includes("baraka_family_submissions_id_number_uidx")) return json({ error: "duplicate_id" }, 409, origin);
+      if (insertResponse.status === 409) return json({ ok: true, duplicate: true, ref: input.ref }, 200, origin);
+      return json({ error: "submission_failed" }, 500, origin);
+    }
     return json({ ok: true, ref: input.ref }, 201, origin);
   } catch (_error) {
     return json({ error: "invalid_request" }, 400, origin);
