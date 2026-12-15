@@ -52,12 +52,28 @@ const corsHeaders = {
   "Vary": "Origin",
 };
 
+function normalizeOrigin(value: string): string | null {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.origin.toLowerCase() !== trimmed.toLowerCase()) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 function allowedOrigins(): string[] {
-  return (Deno.env.get("BARAKA_ALLOWED_ORIGINS") || "").split(",").map((item) => item.trim()).filter(Boolean);
+  return (Deno.env.get("BARAKA_ALLOWED_ORIGINS") || "")
+    .split(",")
+    .map(normalizeOrigin)
+    .filter((item): item is string => !!item);
 }
 function responseHeaders(origin: string | null): Record<string, string> {
   const allowlist = allowedOrigins();
-  const allowed = allowlist.length > 0 && !!origin && allowlist.includes(origin) ? origin : "null";
+  const normalized = origin ? normalizeOrigin(origin) : null;
+  const allowed = allowlist.length > 0 && !!normalized && allowlist.includes(normalized) ? normalized : "null";
   return { ...corsHeaders, "Access-Control-Allow-Origin": allowed, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 }
 function json(body: unknown, status = 200, origin: string | null = null) {
@@ -95,15 +111,16 @@ async function consumeRateLimit(request: Request, supabaseUrl: string, serviceKe
 
 Deno.serve(async (request: Request) => {
   const origin = request.headers.get("origin");
+  const normalizedOrigin = origin ? normalizeOrigin(origin) : null;
   const allowlist = allowedOrigins();
   if (request.method === "OPTIONS") {
     if (allowlist.length === 0) return json({ error: "origin_not_configured" }, 503, origin);
-    if (!origin || !allowlist.includes(origin)) return json({ error: "origin_not_allowed" }, 403, origin);
-    return new Response("ok", { headers: { ...corsHeaders, "Access-Control-Allow-Origin": origin } });
+    if (!normalizedOrigin || !allowlist.includes(normalizedOrigin)) return json({ error: "origin_not_allowed" }, 403, origin);
+    return new Response("ok", { headers: { ...corsHeaders, "Access-Control-Allow-Origin": normalizedOrigin } });
   }
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
   if (allowlist.length === 0) return json({ error: "origin_not_configured" }, 503, origin);
-  if (!origin || !origin.startsWith("https://") || !allowlist.includes(origin)) {
+  if (!normalizedOrigin || !allowlist.includes(normalizedOrigin)) {
     return json({ error: "origin_not_allowed" }, 403, origin);
   }
   if (!request.headers.get("apikey")) return json({ error: "unauthorized" }, 401, origin);
@@ -157,7 +174,7 @@ Deno.serve(async (request: Request) => {
 
     const payloadSize = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
     if (payloadSize > 48 * 1024) return json({ error: "payload_too_large" }, 413, origin);
-    payload.source = origin;
+    payload.source = normalizedOrigin;
     const now = new Date().toISOString();
     const insertResponse = await fetch(`${supabaseUrl}/rest/v1/baraka_family_submissions`, {
       method: "POST",

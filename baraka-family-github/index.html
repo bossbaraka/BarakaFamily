@@ -528,6 +528,8 @@ fieldset.field .error{margin-top:7px}
   background:rgba(230,239,231,.7);
   display:inline-flex;align-items:center;gap:6px;
 }
+.stamp--warn{border-color:var(--gold);color:#7E5D1A;background:var(--gold-soft)}
+.stamp--err{border-color:var(--danger);color:var(--danger);background:var(--danger-soft)}
 
 .alert{
   margin-top:16px;border-radius:13px;padding:13px 16px;font-size:13px;line-height:1.7;
@@ -889,7 +891,7 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
 
         <div class="ref-box">
           <div class="ref-box__main">
-            <span class="stamp" aria-hidden="true">تم الاستلام</span>
+            <span class="stamp" id="done-stamp" aria-hidden="true">تم الاستلام</span>
             <div class="ref-box__label">الرقم المرجعي — احتفظ به للمتابعة</div>
             <div class="ref-box__val" id="done-ref">BRK-2026-00000</div>
           </div>
@@ -901,6 +903,7 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
         <div class="done__summary" id="done-summary"></div>
 
         <div class="done__actions">
+          <button class="btn btn--primary" type="button" id="btn-retry" hidden>إعادة المحاولة</button>
           <button class="btn btn--primary" type="button" id="btn-print">
             <svg class="btn__ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/></svg>
             طباعة / حفظ PDF
@@ -1451,6 +1454,9 @@ function bindFields(host){
         }
         delete state.errors[key];
         paintError(key, '');
+        if(key === 'needs' && state.data.top_priority){
+          validateField('top_priority', true);
+        }
         updateConditional();
         updateProgress();
         scheduleSave();
@@ -1506,8 +1512,15 @@ function validateField(key, show){
     }
   }
 
-  if(!msg && f.type === 'email' && v && !/^\S+@\S+\.\S+$/.test(String(v).trim())){
+  if(!msg && f.type === 'email' && v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim())){
     msg = 'أدخل بريدًا إلكترونيًا صحيحًا';
+  }
+
+  if(!msg && f.key === 'top_priority' && v){
+    const selectedNeeds = Array.isArray(state.data.needs) ? state.data.needs : [];
+    if(!selectedNeeds.includes(v)){
+      msg = 'اختر الأولوية القصوى من ضمن الاحتياجات التي حدّدتها أعلاه';
+    }
   }
 
   if(!msg && f.type === 'tel' && v){
@@ -1773,16 +1786,72 @@ function submit(){
     if(btn){ btn.disabled = false; }
     updateButtons();
     addToLog(payload, result);
-    storageRemove(LS_DRAFT);
+    if(result && result.sent){
+      storageRemove(LS_DRAFT);
+    }else{
+      saveDraft();
+    }
     showDone(payload, result);
   }).catch(err => {
     state.submitting = false;
     if(btn){ btn.disabled = false; }
     updateButtons();
-    addToLog(payload, {sent:false, error:String(err)});
-    showDone(payload, {sent:false, error:String(err)});
+    const failResult = {sent:false, error:String(err)};
+    addToLog(payload, failResult);
+    saveDraft();
+    showDone(payload, failResult);
   });
 }
+
+function retrySubmission(){
+  if(state.submitting || !state.lastPayload) return;
+  const payload = state.lastPayload;
+  const started = Date.parse(String(payload.started_at || ''));
+  if(!Number.isFinite(started) || (Date.now() - started) > 5 * 60 * 60 * 1000){
+    payload.started_at = new Date(Date.now() - 6000).toISOString();
+  }
+  state.submitting = true;
+  const retryBtn = $('#btn-retry');
+  if(retryBtn){ retryBtn.disabled = true; retryBtn.textContent = 'جارٍ إعادة الإرسال…'; }
+
+  sendToSupabase(payload).then(result => {
+    state.submitting = false;
+    if(retryBtn){ retryBtn.disabled = false; retryBtn.textContent = 'إعادة المحاولة'; }
+    addToLog(payload, result);
+    if(result && result.sent){
+      storageRemove(LS_DRAFT);
+      toast('تم إرسال تحديث البيانات بنجاح', 'ok');
+    }else{
+      saveDraft();
+      toast('تعذّرت إعادة الإرسال', 'err');
+    }
+    showDone(payload, result);
+  }).catch(err => {
+    state.submitting = false;
+    if(retryBtn){ retryBtn.disabled = false; retryBtn.textContent = 'إعادة المحاولة'; }
+    const failResult = {sent:false, error:String(err)};
+    addToLog(payload, failResult);
+    saveDraft();
+    showDone(payload, failResult);
+  });
+}
+
+const SERVER_ERROR_MESSAGES = {
+  rate_limited: 'وصلت محاولات كثيرة من هذا الاتصال. حاول بعد قليل.',
+  origin_not_configured: 'لم يُضبط نطاق الاستضافة المسموح به في خادم Supabase بعد (BARAKA_ALLOWED_ORIGINS).',
+  origin_not_allowed: 'نطاق هذا الموقع غير مصرّح له بالإرسال إلى الخادم. تأكد من فتح الاستمارة عبر رابط HTTPS المعتمد.',
+  unauthorized: 'مفتاح الاتصال غير مقبول من الخادم.',
+  invalid_needs: 'تأكد من أن «الأولوية القصوى» من ضمن الاحتياجات التي اخترتها.',
+  invalid_phone: 'تحقق من صيغة رقم الجوال أو واتساب.',
+  invalid_email: 'تحقق من صيغة البريد الإلكتروني.',
+  invalid_id: 'تحقق من رقم الهوية.',
+  invalid_number: 'تحقق من الأرقام المدخلة في بيانات الأسرة أو سنة الميلاد.',
+  invalid_choice: 'أحد الاختيارات غير صالح. راجع بياناتك وحاول مجددًا.',
+  consent_required: 'يجب الموافقة على الإقرارين المطلوبين قبل الإرسال.',
+  required_fields_missing: 'توجد حقول مطلوبة غير مكتملة.',
+  payload_too_large: 'حجم البيانات المدخلة أكبر من الحد المسموح.',
+  invalid_submission: 'تعذّر التحقق من الإرسال (قد يكون الوقت قصيرًا جدًا أو انتهت صلاحية الجلسة). أعد المحاولة بعد ثوانٍ.'
+};
 
 async function sendToSupabase(payload){
   if(!SUPABASE_FUNCTION_URL || !SUPABASE_PUBLISHABLE_KEY){
@@ -1801,14 +1870,18 @@ async function sendToSupabase(payload){
     if(!response.ok || !result.ok){
       return {
         sent:false,
-        error:result.error === 'rate_limited'
-          ? 'وصلت محاولات كثيرة من هذا الاتصال. حاول بعد قليل.'
-          : 'تعذّر إرسال تحديث البيانات إلى قاعدة البيانات.'
+        error: SERVER_ERROR_MESSAGES[result.error] || 'تعذّر إرسال تحديث البيانات إلى قاعدة البيانات.'
       };
     }
     return {sent:true, verified:true};
   }catch(_error){
-    return {sent:false, error:'تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجددًا.'};
+    const isNonHttps = window.location && window.location.protocol !== 'https:';
+    return {
+      sent:false,
+      error: isNonHttps
+        ? 'لا يمكن الإرسال من ملف محلي أو عبر HTTP غير آمن. افتح الاستمارة عبر رابط HTTPS المعتمد ثم حاول مجددًا.'
+        : 'تعذّر الاتصال بالخادم (تحقق من الإنترنت أو من إعداد النطاق المسموح به في الخادم) وحاول مجددًا.'
+    };
   }
 }
 
@@ -1817,6 +1890,22 @@ function showDone(payload, result){
   $('#done-ref').textContent = payload.ref;
   const d = new Date();
   $('#done-time').textContent = 'التاريخ: ' + fmtDate(d) + ' · ' + fmtTime(d);
+
+  const stamp = $('#done-stamp');
+  if(stamp){
+    stamp.textContent = result.sent ? 'تم الاستلام' : (result.skipped ? 'محفوظ محليًا' : 'لم يُرسل');
+    stamp.className = 'stamp' + (result.sent ? '' : (result.skipped ? ' stamp--warn' : ' stamp--err'));
+  }
+  const retryBtn = $('#btn-retry');
+  if(retryBtn){
+    retryBtn.hidden = !!result.sent || !!result.skipped;
+  }
+  const printBtn = $('#btn-print');
+  if(printBtn){
+    const isFailed = !result.sent && !result.skipped;
+    printBtn.classList.toggle('btn--primary', !isFailed);
+    printBtn.classList.toggle('btn--ghost', isFailed);
+  }
 
   const alertBox = $('#done-alert');
   if(result.sent){
@@ -1836,7 +1925,7 @@ function showDone(payload, result){
   }else{
     alertBox.innerHTML = '<div class="alert alert--danger">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>' +
-      '<span><strong>لم يتم الإرسال.</strong> ' + esc(result.error || 'تعذّر الاتصال بالخادم.') + ' حُفظت بياناتك محليًا — جرّب مرة أخرى لاحقًا أو استخدم تنزيل CSV.</span></div>';
+      '<span><strong>لم يتم الإرسال.</strong> ' + esc(result.error || 'تعذّر الاتصال بالخادم.') + ' حُفظت بياناتك محليًا — يمكنك إعادة المحاولة أو تنزيل CSV.</span></div>';
   }
 
   $('#done-summary').innerHTML = reviewHTML();
@@ -1850,7 +1939,7 @@ function getLog(){
 }
 function addToLog(payload, result){
   const log = getLog();
-  log.unshift({
+  const entry = {
     ref: payload.ref,
     name: payload.full_name,
     phone: payload.phone,
@@ -1858,7 +1947,10 @@ function addToLog(payload, result){
     at: payload.submitted_at,
     sent: !!(result && result.sent),
     payload
-  });
+  };
+  const existingIdx = log.findIndex(r => r.ref === payload.ref);
+  if(existingIdx >= 0) log[existingIdx] = entry;
+  else log.unshift(entry);
   storageSet(LS_LOG, log.slice(0, 200));
 }
 
@@ -1980,6 +2072,7 @@ function bindGlobal(){
   $('#btn-back').addEventListener('click', back);
   $('#btn-next').addEventListener('click', next);
 
+  $('#btn-retry').addEventListener('click', retrySubmission);
   $('#btn-print').addEventListener('click', () => window.print());
   $('#btn-copy').addEventListener('click', () => {
     if(!state.lastPayload) return;
