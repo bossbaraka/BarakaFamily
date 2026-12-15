@@ -1,0 +1,2 @@
+[functions.baraka-family-submit]
+verify_jwt = false

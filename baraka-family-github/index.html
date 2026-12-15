@@ -776,7 +776,7 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
           </li>
           <li class="step">
             <h3>أرسل مرة واحدة</h3>
-            <p>تحديث واحد للأسرة في كل مرة. بياناتك تنتقل مباشرة إلى سجل بيانات عائلة بركة في Google Sheets.</p>
+            <p>تحديث واحد للأسرة في كل مرة. تُرسل بياناتك مشفّرة إلى سجل عائلة بركة المقيّد في Supabase.</p>
           </li>
           <li class="step">
             <h3>احتفظ بالرقم المرجعي</h3>
@@ -959,7 +959,7 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
     </ul>
 
     <h3>الأمان</h3>
-    <p>تُخزّن البيانات في Google Sheets ضمن حساب المشروع، بمشاركة محدودة. تُرسل الاستمارة عبر اتصال مشفّر (HTTPS).</p>
+    <p>تُخزّن البيانات في جدول مخصص داخل مشروع Supabase بصلاحيات قاعدة بيانات مقيدة؛ لا يتيح الجدول القراءة أو الكتابة المباشرة للزوار. يستقبل الإرسال عبر دالة خادمية تتحقق من البيانات وتطبق حدًا للمحاولات، باستخدام HTTPS. ينبغي قصر صلاحية لوحة Supabase على أعضاء الفريق المخولين.</p>
   </div>
 </dialog>
 
@@ -993,16 +993,11 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
 
 <script>
 /* ============================================================
-   عائلة بركة — منطق الاستمارة
-   ============================================================
-   ① إعداد الربط مع Google Sheets
-   ----------------------------------
-   بعد نشر مشروع Apps Script (Deploy → New deployment → Web app)
-   انسخ رابط «Web app URL» والصقه أدناه بين علامتي التنصيص.
-   مثال: https://script.google.com/macros/s/ABC123.../exec
+   عائلة بركة — إعداد اتصال Supabase
+   المفتاح أدناه publishable فقط؛ لا تضع service-role key في المتصفح.
    ============================================================ */
-const SHEETS_ENDPOINT = '';
-const SHEETS_TOKEN = '';
+const SUPABASE_FUNCTION_URL = 'https://ybzqupkwdjxnwkgwfkza.supabase.co/functions/v1/baraka-family-submit';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_QsH7Lxae0Nfd36yHOL6JzQ_gxoqNhG2';
 
 /* ---------- الأعمدة (نفس ترتيب Google Sheet) ---------- */
 const COLUMNS = [
@@ -1029,6 +1024,7 @@ const COLUMNS = [
   {key:'families_in_shelter',label:'أسر في نفس المأوى'},
   {key:'governorate',    label:'المحافظة'},
   {key:'city_or_area',   label:'البلدة / الحي'},
+  {key:'current_displacement_location', label:'مكان النزوح الحالي بالتحديد'},
   {key:'landmark',       label:'أقرب معلم'},
   {key:'shelter_type',   label:'نوع المأوى'},
   {key:'tenure',         label:'وضع السكن'},
@@ -1066,8 +1062,8 @@ const SCHEMA = [
         placeholder:'1985', hint:'سنة الميلاد فقط'},
       {key:'gender', label:'الجنس', type:'radio', required:true, span:2, options:['ذكر','أنثى']},
       {key:'relation', label:'صفة مقدم البيانات', type:'select', required:true, span:2,
-        options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','أخرى'],
-        hint:'إن كنت تعبّئ نيابة عن الأسرة، اختر «ممثل عن الأسرة».'},
+        options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','معيل لأرملة شهيد (يُدخل بيانات الأرملة)','أخرى'],
+        hint:'إن كنت تعبّئ نيابة عن الأسرة، اختر «ممثل عن الأسرة». إذا كنت تُدخل بيانات أرملة شهيد نيابة عنها، اختر الخيار المخصص وسجّل بيانات المستفيدة في الحقول.'},
       {key:'phone', label:'رقم الجوال', type:'tel', required:true, placeholder:'05xxxxxxxx',
         hint:'بصيغة 05xxxxxxxx أو +9705xxxxxxxx', maxlength:20, autocomplete:'tel'},
       {key:'whatsapp', label:'رقم واتساب', type:'tel', required:false, placeholder:'إن كان مختلفًا عن الجوال',
@@ -1107,6 +1103,9 @@ const SCHEMA = [
         options:['شمال غزة','محافظة غزة','المحافظة الوسطى','خان يونس','رفح','خارج قطاع غزة']},
       {key:'city_or_area', label:'البلدة / الحي / المخيم', type:'text', required:true,
         placeholder:'مثال: جباليا — البلد، أو مخيم النصيرات', maxlength:60},
+      {key:'current_displacement_location', label:'مكان النزوح الحالي بالتحديد', type:'text', required:false, span:2,
+        placeholder:'اسم المخيم أو مركز الإيواء، الحي، والشارع أو أقرب نقطة دالة', maxlength:180,
+        hint:'اذكر الموقع الذي يمكن للفريق الوصول إليه. تجنّب تفاصيل دقيقة قد تعرّض الأسرة للخطر.'},
       {key:'landmark', label:'أقرب معلم أو نقطة دالة', type:'text', required:false, span:2,
         placeholder:'مثال: مقبل مسجد النور، شارع الجامعة، بجوار مدرسة الأونروا', maxlength:120},
       {key:'shelter_type', label:'نوع المأوى الحالي', type:'select', required:true,
@@ -1717,7 +1716,7 @@ function buildPayload(){
     ref: makeRef(),
     submitted_at: now.toISOString(),
     status: 'جديد',
-    source: location.href.split('#')[0],
+    source: 'web_form',
     v: '2.1',
     tz: -now.getTimezoneOffset()
   };
@@ -1734,7 +1733,6 @@ function buildPayload(){
     if(f && f.type === 'checkbox') v = v === true ? 'نعم' : 'لا';
     payload[c.key] = clean(v == null ? '' : v);
   });
-  if(SHEETS_TOKEN) payload.token = SHEETS_TOKEN;
   return payload;
 }
 
@@ -1770,7 +1768,7 @@ function submit(){
   const btn = $('#btn-next');
   if(btn){ btn.disabled = true; btn.textContent = 'جارٍ الإرسال…'; }
 
-  sendToSheets(payload).then(result => {
+  sendToSupabase(payload).then(result => {
     state.submitting = false;
     if(btn){ btn.disabled = false; }
     updateButtons();
@@ -1786,55 +1784,32 @@ function submit(){
   });
 }
 
-async function sendToSheets(payload){
-  if(!SHEETS_ENDPOINT){
+async function sendToSupabase(payload){
+  if(!SUPABASE_FUNCTION_URL || !SUPABASE_PUBLISHABLE_KEY){
     return {sent:false, skipped:true};
   }
-  let reached = false;
   try{
-    await fetch(SHEETS_ENDPOINT, {
+    const response = await fetch(SUPABASE_FUNCTION_URL, {
       method:'POST',
-      mode:'no-cors',
-      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      headers:{
+        'Content-Type':'application/json',
+        'apikey':SUPABASE_PUBLISHABLE_KEY
+      },
       body:JSON.stringify(payload)
     });
-    reached = true;
-  }catch(e){
-    reached = false;
-  }
-  if(!reached) return {sent:false, error:'تعذّر الاتصال بالخادم'};
-
-  const verified = await verifyReceipt(payload.ref).catch(() => false);
-  return {sent:true, verified};
-}
-
-function verifyReceipt(ref){
-  return new Promise((resolve, reject) => {
-    if(!SHEETS_ENDPOINT) return resolve(false);
-    const cbName = '__ainVerify_' + Date.now();
-    const sep = SHEETS_ENDPOINT.indexOf('?') === -1 ? '?' : '&';
-    const url = SHEETS_ENDPOINT + sep + 'ref=' + encodeURIComponent(ref) + '&callback=' + cbName;
-    const s = document.createElement('script');
-    let done = false;
-    const timer = setTimeout(() => { if(!done){ done = true; cleanup(); resolve(false); } }, 6000);
-
-    function cleanup(){
-      clearTimeout(timer);
-      delete window[cbName];
-      if(s.parentNode) s.parentNode.removeChild(s);
+    const result = await response.json().catch(() => ({}));
+    if(!response.ok || !result.ok){
+      return {
+        sent:false,
+        error:result.error === 'rate_limited'
+          ? 'وصلت محاولات كثيرة من هذا الاتصال. حاول بعد قليل.'
+          : 'تعذّر إرسال تحديث البيانات إلى قاعدة البيانات.'
+      };
     }
-
-    window[cbName] = (res) => {
-      if(done) return;
-      done = true;
-      cleanup();
-      resolve(!!(res && res.exists));
-    };
-
-    s.src = url;
-    s.onerror = () => { if(!done){ done = true; cleanup(); resolve(false); } };
-    document.head.appendChild(s);
-  });
+    return {sent:true, verified:true};
+  }catch(_error){
+    return {sent:false, error:'تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجددًا.'};
+  }
 }
 
 /* ---------- شاشة النجاح ---------- */
@@ -1857,7 +1832,7 @@ function showDone(payload, result){
   }else if(result.skipped){
     alertBox.innerHTML = '<div class="alert alert--warn">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>' +
-      '<span><strong>لم يُربط Google Sheets بعد.</strong> حُفظ تحديث البيانات على هذا الجهاز. يمكنك تنزيله كملف CSV أدناه، أو اربط الشيت باتباع ملف README ثم أعد الإرسال.</span></div>';
+      '<span><strong>لم تُربط قاعدة البيانات بعد.</strong> حُفظ تحديث البيانات على هذا الجهاز. يمكنك تنزيله كملف CSV أدناه أو المحاولة لاحقًا.</span></div>';
   }else{
     alertBox.innerHTML = '<div class="alert alert--danger">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>' +
