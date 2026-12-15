@@ -1,6 +1,6 @@
 const FORM_KEYS = [
   "full_name", "id_number", "birth_year", "gender", "relation", "phone", "whatsapp", "email",
-  "alt_contact", "family_name", "family_size", "children_under18", "elderly_60plus",
+  "alt_contact", "spouse_name", "branch_name", "family_size", "children_under18", "elderly_60plus",
   "persons_disability", "chronic_illness", "infants_or_pregnant", "female_headed",
   "families_in_shelter", "governorate", "city_or_area", "current_displacement_location", "landmark", "shelter_type", "tenure",
   "displaced_since", "shelter_notes", "needs", "top_priority", "needs_details", "aid_before",
@@ -11,7 +11,7 @@ const ACCEPTED_KEYS = new Set([
   ...FORM_KEYS, "ref", "submitted_at", "status", "source", "v", "tz", "started_at", "website",
 ]);
 const REQUIRED = [
-  "full_name", "id_number", "birth_year", "gender", "relation", "phone", "family_name",
+  "full_name", "id_number", "birth_year", "gender", "relation", "phone", "branch_name",
   "family_size", "children_under18", "elderly_60plus", "persons_disability", "chronic_illness",
   "families_in_shelter", "governorate", "city_or_area", "shelter_type", "tenure",
   "displaced_since", "needs", "top_priority", "aid_before",
@@ -27,13 +27,13 @@ const ENUMS: Record<string, string[]> = {
   governorate: ["شمال غزة", "محافظة غزة", "المحافظة الوسطى", "خان يونس", "رفح", "خارج قطاع غزة"],
   shelter_type: ["خيمة أو مظلة", "منزل متضرر جزئيًا", "منزل أو شقة سليمة", "إيواء جماعي (مدرسة أو مبنى)", "مع أقارب أو أصدقاء", "بلا مأوى"],
   tenure: ["ملك", "إيجار", "إقامة مع الغير", "مهجّر من منزله الأصلي"],
-  displaced_since: ["قبل 7 أكتوبر 2023", "أكتوبر – ديسمبر 2023", "خلال 2024", "خلال 2025", "خلال 2026", "لم أُهجّر من منزلي"],
+  displaced_since: ["أكتوبر – ديسمبر 2023", "خلال 2024", "خلال 2025", "خلال 2026", "لم أُهجّر من منزلي"],
   aid_before: ["نعم", "لا"],
   top_priority: NEED_OPTIONS,
 };
 const MAX_LENGTHS: Record<string, number> = {
   full_name: 80, id_number: 20, birth_year: 4, gender: 10, relation: 80, phone: 20, whatsapp: 20,
-  email: 80, alt_contact: 100, family_name: 60, family_size: 2, children_under18: 2,
+  email: 80, alt_contact: 100, spouse_name: 80, branch_name: 60, family_size: 2, children_under18: 2,
   elderly_60plus: 2, persons_disability: 2, chronic_illness: 2, infants_or_pregnant: 3,
   female_headed: 3, families_in_shelter: 2, governorate: 30, city_or_area: 60, current_displacement_location: 180, landmark: 120,
   shelter_type: 80, tenure: 80, displaced_since: 80, shelter_notes: 400, needs: 400,
@@ -163,7 +163,10 @@ Deno.serve(async (request: Request) => {
       if (!Number.isInteger(value) || value < range[0] || value > range[1]) return json({ error: "invalid_number" }, 400, origin);
       payload[key] = String(value);
     }
-    if (!/^[\p{L}\p{N}][\p{L}\p{N}\s\-/]{3,19}$/u.test(payload.id_number)) return json({ error: "invalid_id" }, 400, origin);
+    payload.id_number = normalizeDigits(payload.id_number).replace(/\s+/g, "").toLowerCase();
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}\-/]{3,19}$/u.test(payload.id_number)) return json({ error: "invalid_id" }, 400, origin);
+    const wifeSubmission = payload.gender === "أنثى" && payload.relation === "زوج أو زوجة";
+    if (wifeSubmission && !payload.spouse_name) return json({ error: "husband_name_required" }, 400, origin);
     if (!isValidPhone(payload.phone) || (payload.whatsapp && !isValidPhone(payload.whatsapp))) return json({ error: "invalid_phone" }, 400, origin);
     if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(payload.email)) return json({ error: "invalid_email" }, 400, origin);
 
@@ -175,13 +178,44 @@ Deno.serve(async (request: Request) => {
     const payloadSize = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
     if (payloadSize > 48 * 1024) return json({ error: "payload_too_large" }, 413, origin);
     payload.source = normalizedOrigin;
+    const rpcHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
+    const existingRefResponse = await fetch(`${supabaseUrl}/rest/v1/baraka_family_submissions?select=ref&ref=eq.${encodeURIComponent(String(input.ref))}&limit=1`, {
+      headers: rpcHeaders,
+    });
+    if (!existingRefResponse.ok) return json({ error: "validation_unavailable" }, 503, origin);
+    const existingRefs = await existingRefResponse.json();
+    if (Array.isArray(existingRefs) && existingRefs.length) return json({ ok: true, duplicate: true, ref: input.ref }, 200, origin);
+
+    const idCheckResponse = await fetch(`${supabaseUrl}/rest/v1/rpc/baraka_id_exists`, {
+      method: "POST", headers: rpcHeaders, body: JSON.stringify({ p_id_number: payload.id_number }),
+    });
+    if (!idCheckResponse.ok) return json({ error: "validation_unavailable" }, 503, origin);
+    if (await idCheckResponse.json() === true) return json({ error: "id_duplicate" }, 409, origin);
+
+    if (wifeSubmission) {
+      const husbandCheckResponse = await fetch(`${supabaseUrl}/rest/v1/rpc/baraka_husband_exists`, {
+        method: "POST", headers: rpcHeaders, body: JSON.stringify({ p_husband_name: payload.spouse_name }),
+      });
+      if (!husbandCheckResponse.ok) return json({ error: "validation_unavailable" }, 503, origin);
+      if (await husbandCheckResponse.json() === true) return json({ error: "husband_already_registered" }, 409, origin);
+    }
+
     const now = new Date().toISOString();
     const insertResponse = await fetch(`${supabaseUrl}/rest/v1/baraka_family_submissions`, {
       method: "POST",
       headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({ ref: input.ref, submitted_at: now, payload }),
     });
-    if (insertResponse.status === 409) return json({ ok: true, duplicate: true, ref: input.ref }, 200, origin);
+    if (insertResponse.status === 409) {
+      const conflictBody = await insertResponse.text();
+      if (conflictBody.includes("baraka_wife_husband_already_registered")) {
+        return json({ error: "husband_already_registered" }, 409, origin);
+      }
+      if (conflictBody.includes("baraka_family_submissions_id_number_unique")) {
+        return json({ error: "id_duplicate" }, 409, origin);
+      }
+      return json({ error: "submission_conflict" }, 409, origin);
+    }
     if (!insertResponse.ok) return json({ error: "submission_failed" }, 500, origin);
     return json({ ok: true, ref: input.ref }, 201, origin);
   } catch (_error) {
