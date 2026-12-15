@@ -15,7 +15,7 @@
 <style>
 /* ============================================================
    عائلة بركة — نظام التصميم
-   إصدار 2.1 · RTL · متجاوب بالكامل
+   إصدار 2.3 · RTL · متجاوب بالكامل
    ============================================================ */
 :root{
   --paper:#F7F7F0;
@@ -278,6 +278,7 @@ p{text-wrap:pretty}
 .site-foot nav{display:flex;gap:6px;flex-wrap:wrap}
 .site-foot button{font-size:12.5px;color:var(--ink-2);padding:4px 8px;border-radius:6px;text-decoration:underline;text-underline-offset:3px}
 .site-foot button:hover{color:var(--brand)}
+.site-foot a{color:var(--brand);font-weight:700;text-decoration:underline;text-underline-offset:2px}
 
 /* ============================================================
    معالج النماذج
@@ -921,7 +922,9 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
   <div class="wrap site-foot__inner">
     <p>
       <strong style="color:var(--ink)">عائلة بركة</strong> · استمارة تحديث بيانات عائلة بركة — قطاع غزة.<br>
-      تُعالج البيانات وفق سياسة الخصوصية، ولا تُنشر ولا تُشارك مع جهات خارجية.
+      تُعالج البيانات وفق سياسة الخصوصية، ولا تُنشر ولا تُشارك مع جهات خارجية.<br>
+      يعمل النظام بواسطة خدمات <strong>Mureeh</strong>، بإدارة م. عبد الرحمن عدلي بركة.<br>
+      للتواصل: <a href="tel:+970593498909" dir="ltr">00970593498909</a>
     </p>
     <nav aria-label="روابط التذييل">
       <button type="button" id="btn-privacy-2">سياسة الخصوصية</button>
@@ -1012,11 +1015,12 @@ const COLUMNS = [
   {key:'birth_year',     label:'سنة الميلاد'},
   {key:'gender',         label:'الجنس'},
   {key:'relation',       label:'صفة مقدم البيانات'},
+  {key:'spouse_name',    label:'اسم الزوج المسجل في الطلب السابق'},
   {key:'phone',          label:'رقم الجوال'},
   {key:'whatsapp',       label:'رقم واتساب'},
   {key:'email',          label:'البريد الإلكتروني'},
   {key:'alt_contact',    label:'وسيلة تواصل بديلة'},
-  {key:'family_name',    label:'اسم العائلة'},
+  {key:'branch_name',    label:'اسم الفرع'},
   {key:'family_size',    label:'عدد أفراد الأسرة'},
   {key:'children_under18',label:'أطفال دون 18'},
   {key:'elderly_60plus', label:'كبار السن 60+'},
@@ -1067,6 +1071,10 @@ const SCHEMA = [
       {key:'relation', label:'صفة مقدم البيانات', type:'select', required:true, span:2,
         options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','معيل لأرملة شهيد (يُدخل بيانات الأرملة)','أخرى'],
         hint:'إن كنت تعبّئ نيابة عن الأسرة، اختر «ممثل عن الأسرة». إذا كنت تُدخل بيانات أرملة شهيد نيابة عنها، اختر الخيار المخصص وسجّل بيانات المستفيدة في الحقول.'},
+      {key:'spouse_name', label:'اسم الزوج المسجل مسبقًا في قاعدة البيانات', type:'text', required:true, span:2,
+        placeholder:'اكتب اسم الزوج كما سُجّل في الطلب السابق', maxlength:80,
+        hint:'يُطلب عند تسجيل الزوجة؛ إذا كان الزوج مسجلًا بهذا الاسم فلن يُنشأ طلب آخر باسم الزوجة.',
+        showIf:(d)=>d.gender==='أنثى' && d.relation==='زوج أو زوجة'},
       {key:'phone', label:'رقم الجوال', type:'tel', required:true, placeholder:'05xxxxxxxx',
         hint:'بصيغة 05xxxxxxxx أو +9705xxxxxxxx', maxlength:20, autocomplete:'tel'},
       {key:'whatsapp', label:'رقم واتساب', type:'tel', required:false, placeholder:'إن كان مختلفًا عن الجوال',
@@ -1081,8 +1089,8 @@ const SCHEMA = [
     id:'family', num:'02', title:'بيانات الأسرة',
     lead:'هذه الأرقام هي أساس ترتيب الأولوية، فاذكرها بدقة قدر الإمكان.',
     fields:[
-      {key:'family_name', label:'اسم العائلة', type:'text', required:true, span:2,
-        placeholder:'بركة', hint:'هذا النموذج مخصص لعائلة بركة؛ يمكنك تعديل اسم العائلة عند الحاجة.', maxlength:60, defaultValue:'بركة'},
+      {key:'branch_name', label:'اسم الفرع', type:'text', required:true, span:2,
+        placeholder:'فرع شرق خان يونس', hint:'اكتب اسم فرع العائلة.', maxlength:60, defaultValue:'فرع شرق خان يونس'},
       {key:'family_size', label:'عدد أفراد الأسرة المقيمين معك', type:'number', required:true, min:1, max:40,
         placeholder:'6', hint:'بما فيهم أنت'},
       {key:'children_under18', label:'عدد الأطفال دون 18 سنة', type:'number', required:true, min:0, max:30, placeholder:'3'},
@@ -1116,7 +1124,7 @@ const SCHEMA = [
       {key:'tenure', label:'وضع السكن', type:'select', required:true,
         options:['ملك','إيجار','إقامة مع الغير','مهجّر من منزله الأصلي']},
       {key:'displaced_since', label:'منذ متى وأنت نازح؟', type:'select', required:true, span:2,
-        options:['قبل 7 أكتوبر 2023','أكتوبر – ديسمبر 2023','خلال 2024','خلال 2025','خلال 2026','لم أُهجّر من منزلي']},
+        options:['أكتوبر – ديسمبر 2023','خلال 2024','خلال 2025','خلال 2026','لم أُهجّر من منزلي']},
       {key:'shelter_notes', label:'وصف حالة المأوى', type:'textarea', required:false, span:2,
         placeholder:'مثال: خيمة قماشية تسرّب الماء، 8 أفراد، لا فصل بين العائلات…', maxlength:400}
     ]
@@ -1174,7 +1182,7 @@ const LS_DRAFT = 'baraka_draft_v1';
 const LS_LOG = 'baraka_log_v1';
 const state = {
   chapter: 0,
-  data: {family_name:'بركة'},
+  data: {branch_name:'فرع شرق خان يونس'},
   errors: {},
   maxReached: 0,
   submitting: false,
@@ -1283,7 +1291,10 @@ function restoreDraft(){
     storageRemove(LS_DRAFT);
     return false;
   }
-  state.data = Object.assign({family_name:'بركة'}, d.data || {});
+  state.data = Object.assign({branch_name:'فرع شرق خان يونس'}, d.data || {});
+  if(!state.data.branch_name && d.data && d.data.family_name) state.data.branch_name = d.data.family_name;
+  delete state.data.family_name;
+  if(state.data.displaced_since === 'قبل 7 أكتوبر 2023') state.data.displaced_since = '';
   // زمن البدء يُحتسب من لحظة فتح الاستمارة في هذه الجلسة، لا من عمر المسودة
   state.startedAt = Date.now();
   if(typeof d.chapter === 'number' && d.chapter >= 0 && d.chapter < SCHEMA.length){
@@ -1730,7 +1741,7 @@ function buildPayload(){
     submitted_at: now.toISOString(),
     status: 'جديد',
     source: 'web_form',
-    v: '2.1',
+    v: '2.3',
     tz: -now.getTimezoneOffset()
   };
   const startedMs = state.startedAt || (Date.now() - 6000);
@@ -1845,6 +1856,10 @@ const SERVER_ERROR_MESSAGES = {
   invalid_phone: 'تحقق من صيغة رقم الجوال أو واتساب.',
   invalid_email: 'تحقق من صيغة البريد الإلكتروني.',
   invalid_id: 'تحقق من رقم الهوية.',
+  id_duplicate: 'رقم الهوية مسجل مسبقًا؛ لا يمكن إنشاء طلب آخر به.',
+  husband_already_registered: 'اسم الزوج موجود في قاعدة البيانات؛ لا يمكن تسجيل طلب منفصل باسم الزوجة.',
+  husband_name_required: 'أدخل اسم الزوج المسجل مسبقًا للتحقق من عدم تكرار الطلب.',
+  validation_unavailable: 'تعذّر التحقق من التكرار الآن. حاول مجددًا لاحقًا.',
   invalid_number: 'تحقق من الأرقام المدخلة في بيانات الأسرة أو سنة الميلاد.',
   invalid_choice: 'أحد الاختيارات غير صالح. راجع بياناتك وحاول مجددًا.',
   consent_required: 'يجب الموافقة على الإقرارين المطلوبين قبل الإرسال.',
@@ -2083,7 +2098,7 @@ function bindGlobal(){
     download('baraka-family-' + state.lastPayload.ref + '.csv', toCSV([state.lastPayload]));
   });
   $('#btn-again').addEventListener('click', () => {
-    state.data = {family_name:'بركة'};
+    state.data = {branch_name:'فرع شرق خان يونس'};
     state.errors = {};
     state.maxReached = 0;
     state.chapter = 0;
@@ -2123,7 +2138,7 @@ function bindGlobal(){
     if(!window.confirm('سيتم حذف المسودة وسجل التحديثات من هذا المتصفح نهائيًا. متابعة؟')) return;
     storageRemove(LS_DRAFT);
     storageRemove(LS_LOG);
-    state.data = {family_name:'بركة'};
+    state.data = {branch_name:'فرع شرق خان يونس'};
     state.errors = {};
     state.chapter = 0;
     state.maxReached = 0;
@@ -2138,7 +2153,7 @@ function bindGlobal(){
     discard.addEventListener('click', () => {
       if(!window.confirm('حذف المسودة المحفوظة على هذا الجهاز؟')) return;
       storageRemove(LS_DRAFT);
-      state.data = {family_name:'بركة'};
+      state.data = {branch_name:'فرع شرق خان يونس'};
       state.errors = {};
       state.chapter = 0;
       state.maxReached = 0;
@@ -2218,7 +2233,7 @@ function renderResumeBar(){
   });
   $('#btn-discard').addEventListener('click', () => {
     storageRemove(LS_DRAFT);
-    state.data = {family_name:'بركة'};
+    state.data = {branch_name:'فرع شرق خان يونس'};
     state.chapter = 0;
     renderResumeBar();
     toast('حُذفت المسودة');

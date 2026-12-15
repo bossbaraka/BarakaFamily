@@ -1,6 +1,6 @@
 /**
  * عائلة بركة — مستقبل تحديث بيانات الأسرة إلى Google Sheets.
- * Google Apps Script Web App · v2.1
+ * Google Apps Script Web App · v2.3
  *
  * النشر: Extensions → Apps Script → الصق الملف → Deploy → New deployment
  * النوع Web app، التنفيذ باسمك، ومن لديه صلاحية: Anyone.
@@ -19,7 +19,8 @@ const MAX_FILL_HOURS = 6;
 const MAX_LEN = 300;
 const MAX_LEN_LONG = 1000;
 const GOVERNORATES = ['شمال غزة', 'محافظة غزة', 'المحافظة الوسطى', 'خان يونس', 'رفح', 'خارج قطاع غزة'];
-const REQUIRED = ['full_name','family_name','id_number','phone','governorate','family_size','consent','accurate'];
+const DISPLACEMENT_PERIODS = ['أكتوبر – ديسمبر 2023', 'خلال 2024', 'خلال 2025', 'خلال 2026', 'لم أُهجّر من منزلي'];
+const REQUIRED = ['full_name','branch_name','id_number','phone','governorate','family_size','consent','accurate'];
 const RATE = { perMinute:40, perHour:400, perId:5, perPhone:5 };
 
 // ترتيب الأعمدة مطابق لمصفوفة COLUMNS في index.html وsheet-template.csv.
@@ -32,11 +33,12 @@ const COLUMNS = [
   {key:'birth_year', label:'سنة الميلاد', width:90, max:4},
   {key:'gender', label:'الجنس', width:70, max:10},
   {key:'relation', label:'صفة مقدم البيانات', width:150, max:60},
+  {key:'spouse_name', label:'اسم الزوج المسجل في الطلب السابق', width:200, max:80},
   {key:'phone', label:'رقم الجوال', width:120, max:20},
   {key:'whatsapp', label:'رقم واتساب', width:120, max:20},
   {key:'email', label:'البريد الإلكتروني', width:180, max:120},
   {key:'alt_contact', label:'وسيلة تواصل بديلة', width:180, max:120},
-  {key:'family_name', label:'اسم العائلة', width:130, max:60},
+  {key:'branch_name', label:'اسم الفرع', width:130, max:60},
   {key:'family_size', label:'عدد أفراد الأسرة', width:110, max:3},
   {key:'children_under18', label:'أطفال دون 18', width:100, max:3},
   {key:'elderly_60plus', label:'كبار السن 60+', width:100, max:3},
@@ -47,6 +49,7 @@ const COLUMNS = [
   {key:'families_in_shelter', label:'أسر في نفس المأوى', width:130, max:3},
   {key:'governorate', label:'المحافظة', width:120, max:30},
   {key:'city_or_area', label:'البلدة / الحي', width:150, max:80},
+  {key:'current_displacement_location', label:'مكان النزوح الحالي بالتحديد', width:200, max:180},
   {key:'landmark', label:'أقرب معلم', width:170, max:140},
   {key:'shelter_type', label:'نوع المأوى', width:160, max:60},
   {key:'tenure', label:'وضع السكن', width:130, max:60},
@@ -95,13 +98,16 @@ function doPost(e) {
     const missing = REQUIRED.filter(function (k) { return !String(p[k] == null ? '' : p[k]).trim(); });
     if (missing.length) return json_({ok:false, error:'بعض الحقول الإلزامية ناقصة'});
     if (String(p.consent) !== 'نعم' || String(p.accurate) !== 'نعم') return json_({ok:false, error:'يرجى إكمال الإقرار والموافقة'});
-    if (String(p.full_name).trim().length < 3 || String(p.family_name).trim().length > 60) return json_({ok:false, error:'الاسم غير صالح'});
+    if (String(p.full_name).trim().length < 3 || String(p.branch_name).trim().length > 60 || String(p.spouse_name || '').trim().length > 80) return json_({ok:false, error:'الاسم غير صالح'});
+    const wifeSubmission = String(p.gender) === 'أنثى' && String(p.relation) === 'زوج أو زوجة';
+    if (wifeSubmission && !String(p.spouse_name || '').trim()) return json_({ok:false, error:'أدخل اسم الزوج المسجل مسبقًا للتحقق من عدم تكرار الطلب'});
 
-    const id = String(p.id_number).trim();
+    const id = normalizeId_(p.id_number);
     if (!/^[0-9A-Za-z\-]{4,20}$/.test(id)) return json_({ok:false, error:'رقم الهوية غير صالح'});
     const phone = String(p.phone).replace(/[\s\-()]/g, '');
     if (!/^(\+?97[02]|0)?5\d{8}$/.test(phone)) return json_({ok:false, error:'رقم الجوال غير صالح'});
     if (GOVERNORATES.indexOf(String(p.governorate)) < 0) return json_({ok:false, error:'المحافظة غير صالحة'});
+    if (DISPLACEMENT_PERIODS.indexOf(String(p.displaced_since)) < 0) return json_({ok:false, error:'فترة النزوح غير صالحة'});
     if (!/^\d{1,2}$/.test(String(p.family_size)) || Number(p.family_size) < 1 || Number(p.family_size) > 40) {
       return json_({ok:false, error:'عدد أفراد الأسرة غير صالح'});
     }
@@ -118,14 +124,20 @@ function doPost(e) {
       const data = sheet.getDataRange().getValues();
       const refCol = index_('ref');
       const idCol = index_('id_number');
-      let idDuplicate = false;
+      const nameCol = index_('full_name');
+      const genderCol = index_('gender');
+      const spouseName = normalizeName_(p.spouse_name);
       for (let i = 1; i < data.length; i++) {
         if (String(data[i][refCol]) === ref) return json_({ok:true, ref:ref, duplicate:true});
-        if (String(data[i][idCol]).trim() === id) idDuplicate = true;
+        if (normalizeId_(data[i][idCol]) === id) return json_({ok:false, error:'رقم الهوية مسجل مسبقًا؛ لا يمكن إنشاء طلب آخر به'});
+        if (wifeSubmission && String(data[i][genderCol]) === 'ذكر' && normalizeName_(data[i][nameCol]) === spouseName) {
+          return json_({ok:false, error:'اسم الزوج موجود في قاعدة البيانات؛ لا يمكن تسجيل طلب منفصل باسم الزوجة'});
+        }
       }
+      if (wifeSubmission && !spouseName) return json_({ok:false, error:'اسم الزوج غير صالح'});
       const row = COLUMNS.map(function (c) {
         if (c.key === 'ref') return ref;
-        if (c.key === 'status') return idDuplicate ? 'مكرر محتمل' : 'جديد';
+        if (c.key === 'status') return 'جديد';
         if (c.key === 'submitted_at') return new Date(submitted);
         let v = p[c.key];
         if (Array.isArray(v)) v = v.join('، ');
@@ -137,7 +149,7 @@ function doPost(e) {
       const last = sheet.getLastRow();
       if (last > 2) sheet.getRange(2, 1, last - 1, COLUMNS.length)
         .sort([{column:index_('submitted_at') + 1, ascending:false}]);
-      return json_({ok:true, ref:ref, duplicate:false, idDuplicate:idDuplicate});
+      return json_({ok:true, ref:ref, duplicate:false});
     } finally {
       lock.releaseLock();
     }
@@ -171,7 +183,7 @@ function doGet(e) {
       }
       return json_({ok:true, exists:exists});
     }
-    return json_({ok:true, service:'عائلة بركة — استمارة تحديث بيانات الأسرة', version:'2.1', columns:COLUMNS.length});
+    return json_({ok:true, service:'عائلة بركة — استمارة تحديث بيانات الأسرة', version:'2.3', columns:COLUMNS.length});
   } catch (err) {
     return json_({ok:false, error:'خطأ في الخدمة'});
   }
@@ -249,6 +261,16 @@ function hit_(cache, key, max, ttl) {
   cache.put(key, String(n + 1), ttl);
   return false;
 }
+function normalizeId_(value) {
+  return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, function (d) {
+    const code = d.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  }).replace(/\s+/g, '').toLowerCase();
+}
+function normalizeName_(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 function sanitize_(value, max) {
   let s = value == null ? '' : String(value);
   s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
