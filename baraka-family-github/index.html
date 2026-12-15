@@ -942,7 +942,7 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
   </div>
   <div class="modal__body">
     <h3>ما الذي نجمعه؟</h3>
-    <p>الاسم، رقم الهوية، تاريخ الميلاد، الجنس، وسيلة تواصل، بيانات الأسرة والمأوى، الاحتياجات، والحالات الصحية. لا نجمع بيانات دينية أو سياسية أو صورًا شخصية.</p>
+    <p>الاسم، رقم الهوية، سنة الميلاد، الجنس، وسيلة تواصل، بيانات الأسرة والمأوى، الاحتياجات، والحالات الصحية. لا نجمع بيانات دينية أو سياسية أو صورًا شخصية.</p>
 
     <h3>لماذا نجمعه؟</h3>
     <ul>
@@ -1014,7 +1014,7 @@ const COLUMNS = [
   {key:'status',         label:'حالة التحديث'},
   {key:'full_name',      label:'الاسم الكامل'},
   {key:'id_number',      label:'رقم الهوية'},
-  {key:'birth_date',     label:'تاريخ الميلاد'},
+  {key:'birth_year',     label:'سنة الميلاد'},
   {key:'gender',         label:'الجنس'},
   {key:'relation',       label:'صفة مقدم البيانات'},
   {key:'spouse_name',    label:'اسم الزوج المسجل في الطلب السابق'},
@@ -1066,8 +1066,9 @@ const SCHEMA = [
         placeholder:'مثال: محمد أحمد عبد الله الشنّي', hint:'اكتب الاسم كما في الهوية', maxlength:80, autocomplete:'name'},
       {key:'id_number', label:'رقم الهوية', type:'text', required:true, placeholder:'مثال: 901234567',
         hint:'رقم الهوية أو جواز السفر', maxlength:20, inputmode:'numeric'},
-      {key:'birth_date', label:'تاريخ الميلاد الكامل', type:'date', required:true,
-        hint:'أدخل اليوم والشهر والسنة كما في الوثيقة الرسمية.'},
+      {key:'birth_year', label:'سنة الميلاد', type:'number', required:true, min:1930, max:2015,
+        placeholder:'مثال: 1990', inputmode:'numeric', maxlength:4,
+        hint:'أدخل سنة الميلاد بأربعة أرقام كما في الهوية (من 1930 إلى 2015).'},
       {key:'gender', label:'الجنس', type:'radio', required:true, span:2, options:['ذكر','أنثى']},
       {key:'relation', label:'صفة مقدم البيانات', type:'select', required:true, span:2,
         options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','معيل لأرملة شهيد (يُدخل بيانات الأرملة)','أخرى'],
@@ -1301,6 +1302,12 @@ function restoreDraft(){
   state.data = Object.assign({branch_name:'فرع شرق خان يونس'}, d.data || {});
   if(!state.data.branch_name && d.data && d.data.family_name) state.data.branch_name = d.data.family_name;
   delete state.data.family_name;
+  /* مسودات قديمة كانت تحفظ تاريخ الميلاد الكامل: نحوّلها إلى سنة الميلاد */
+  if(!state.data.birth_year && state.data.birth_date){
+    const by = String(state.data.birth_date).slice(0, 4);
+    if(/^\d{4}$/.test(by)) state.data.birth_year = by;
+  }
+  delete state.data.birth_date;
   if(state.data.displaced_since === 'قبل 7 أكتوبر 2023') state.data.displaced_since = '';
   // زمن البدء يُحتسب من لحظة فتح الاستمارة في هذه الجلسة، لا من عمر المسودة
   state.startedAt = Date.now();
@@ -1631,7 +1638,7 @@ function validateField(key, show){
     }
   }
 
-  if(!msg && f.key === 'birth_date' && v && (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v || new Date(v+'T00:00:00Z')>new Date())) msg = 'أدخل تاريخ ميلاد كاملًا وصحيحًا';
+  if(!msg && f.key === 'birth_year' && v && (!/^\d{4}$/.test(String(v).trim()) || Number(v) < 1930 || Number(v) > 2015)) msg = 'أدخل سنة الميلاد بأربعة أرقام بين 1930 و2015';
 
   if(!msg && f.key === 'top_priority' && v){
     const selectedNeeds = Array.isArray(state.data.needs) ? state.data.needs : [];
