@@ -1003,6 +1003,8 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
    المفتاح أدناه publishable فقط؛ لا تضع service-role key في المتصفح.
    ============================================================ */
 const SUPABASE_FUNCTION_URL = 'https://ybzqupkwdjxnwkgwfkza.supabase.co/functions/v1/baraka-family-submit';
+/* فحص تكرار رقم الهوية أثناء التعبئة (دالة منفصلة تُعيد وجود الرقم فقط) */
+const SUPABASE_ID_CHECK_URL = SUPABASE_FUNCTION_URL.replace('/baraka-family-submit', '/baraka-id-check');
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_QsH7Lxae0Nfd36yHOL6JzQ_gxoqNhG2';
 
 /* ---------- الأعمدة (نفس ترتيب Google Sheet) ---------- */
@@ -1189,6 +1191,14 @@ const state = {
   lastPayload: null,
   startedAt: 0
 };
+
+/* حالة فحص تكرار رقم الهوية أثناء التعبئة: unknown | checking | available | exists | unavailable */
+const idCheckState = {value:'', status:'unknown'};
+let idCheckTimer = null;
+let idCheckSeq = 0;
+let idCheckInFlight = '';
+const ID_DUPLICATE_MESSAGE = 'رقم الهوية مسجل مسبقًا؛ لا يمكن إنشاء طلب آخر به.';
+const ID_CHECKING_MESSAGE = 'جارٍ التحقق من رقم الهوية…';
 
 /* ---------- أدوات ---------- */
 const $ = (sel, root=document) => root.querySelector(sel);
@@ -1465,6 +1475,9 @@ function bindFields(host){
         }
         delete state.errors[key];
         paintError(key, '');
+        if(key === 'id_number'){
+          scheduleIdDuplicateCheck(inp.value, false);
+        }
         if(key === 'needs' && state.data.top_priority){
           validateField('top_priority', true);
         }
@@ -1474,9 +1487,15 @@ function bindFields(host){
       });
 
       inp.addEventListener('blur', () => {
+        if(key === 'id_number' && inp.type !== 'checkbox' && inp.type !== 'radio'){
+          scheduleIdDuplicateCheck(inp.value, true);
+        }
         if(inp.type !== 'checkbox' && inp.type !== 'radio') validateField(key, true);
       });
     });
+    if(key === 'id_number' && state.data[key]){
+      scheduleIdDuplicateCheck(state.data[key], false);
+    }
   });
 }
 
@@ -1495,6 +1514,98 @@ function updateConditional(){
       if(inp && inp.type !== 'checkbox' && inp.type !== 'radio') inp.value = '';
     }
   });
+}
+
+/* ---------- فحص تكرار رقم الهوية أثناء التعبئة ---------- */
+function normalizeIdValue(v){
+  return String(v == null ? '' : v)
+    .replace(/[٠-٩۰-۹]/g, (d) => {
+      const c = d.codePointAt(0) || 0;
+      return String(c >= 0x06f0 ? c - 0x06f0 : c - 0x0660);
+    })
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+function isValidIdFormat(norm){
+  return /^[\p{L}\p{N}][\p{L}\p{N}\-]{3,19}$/u.test(norm);
+}
+function scheduleIdDuplicateCheck(rawValue, immediate){
+  const norm = normalizeIdValue(rawValue);
+  if(idCheckTimer){ clearTimeout(idCheckTimer); idCheckTimer = null; }
+  if(norm !== idCheckState.value){
+    idCheckState.value = norm;
+    idCheckState.status = 'unknown';
+    idCheckSeq++; /* إبطال أي استجابة سابقة لرقم مختلف */
+  }
+  if(!isValidIdFormat(norm)) return;
+  if(idCheckState.status === 'available' || idCheckState.status === 'exists'){
+    if(idCheckState.status === 'exists' && normalizeIdValue(state.data.id_number) === norm){
+      state.errors.id_number = ID_DUPLICATE_MESSAGE;
+      paintError('id_number', ID_DUPLICATE_MESSAGE);
+    }
+    return;
+  }
+  if(immediate){
+    runIdDuplicateCheck(norm);
+  }else{
+    idCheckTimer = setTimeout(() => { idCheckTimer = null; runIdDuplicateCheck(norm); }, 600);
+  }
+}
+async function runIdDuplicateCheck(norm){
+  if(!isValidIdFormat(norm)) return;
+  if(idCheckInFlight === norm) return;
+  if(idCheckState.value === norm && (idCheckState.status === 'available' || idCheckState.status === 'exists')){
+    if(idCheckState.status === 'exists'){
+      state.errors.id_number = ID_DUPLICATE_MESSAGE;
+      paintError('id_number', ID_DUPLICATE_MESSAGE);
+    }
+    return;
+  }
+  if(!SUPABASE_ID_CHECK_URL || !SUPABASE_PUBLISHABLE_KEY){
+    idCheckState.value = norm;
+    idCheckState.status = 'unavailable';
+    return;
+  }
+  idCheckInFlight = norm;
+  const seq = ++idCheckSeq;
+  idCheckState.value = norm;
+  idCheckState.status = 'checking';
+  let controller = null;
+  try{
+    if(typeof AbortController === 'function'){
+      controller = new AbortController();
+      setTimeout(() => { try{ controller.abort(); }catch(_e){} }, 8000);
+    }
+    const response = await fetch(SUPABASE_ID_CHECK_URL, {
+      method:'POST',
+      headers:{'Content-Type':'application/json','apikey':SUPABASE_PUBLISHABLE_KEY},
+      body: JSON.stringify({id_number: norm}),
+      signal: controller ? controller.signal : undefined
+    });
+    const result = await response.json().catch(() => ({}));
+    if(seq !== idCheckSeq) return;
+    if(!response.ok) throw new Error('id_check_unavailable');
+    const exists = result.exists === true;
+    idCheckState.value = norm;
+    idCheckState.status = exists ? 'exists' : 'available';
+    if(normalizeIdValue(state.data.id_number) === norm){
+      if(exists){
+        state.errors.id_number = ID_DUPLICATE_MESSAGE;
+        paintError('id_number', ID_DUPLICATE_MESSAGE);
+      }else if(state.errors.id_number === ID_DUPLICATE_MESSAGE){
+        delete state.errors.id_number;
+        paintError('id_number', '');
+      }
+    }
+  }catch(_error){
+    /* فشل الفحص المؤقت لا يمنع التعبئة؛ الخادم ما زال يفحص التكرار عند الإرسال */
+    if(seq === idCheckSeq){
+      idCheckState.value = norm;
+      idCheckState.status = 'unavailable';
+    }
+  }finally{
+    if(idCheckInFlight === norm) idCheckInFlight = '';
+  }
 }
 
 /* ---------- التحقق ---------- */
@@ -1547,6 +1658,14 @@ function validateField(key, show){
 
   if(!msg && f.type === 'text' && f.key === 'id_number' && v && String(v).trim().length < 4){
     msg = 'رقم الهوية غير مكتمل';
+  }
+
+  if(!msg && f.key === 'id_number' && v){
+    const normId = normalizeIdValue(v);
+    if(isValidIdFormat(normId) && idCheckState.value === normId){
+      if(idCheckState.status === 'exists') msg = ID_DUPLICATE_MESSAGE;
+      else if(idCheckState.status === 'checking') msg = ID_CHECKING_MESSAGE;
+    }
   }
 
   if(msg) state.errors[key] = msg;
