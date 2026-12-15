@@ -1014,13 +1014,12 @@ const COLUMNS = [
   {key:'status',         label:'حالة التحديث'},
   {key:'full_name',      label:'الاسم الكامل'},
   {key:'id_number',      label:'رقم الهوية'},
-  {key:'birth_year',     label:'سنة الميلاد'},
+  {key:'birth_date',     label:'تاريخ الميلاد'},
   {key:'gender',         label:'الجنس'},
   {key:'relation',       label:'صفة مقدم البيانات'},
   {key:'spouse_name',    label:'اسم الزوج المسجل في الطلب السابق'},
   {key:'phone',          label:'رقم الجوال'},
   {key:'whatsapp',       label:'رقم واتساب'},
-  {key:'email',          label:'البريد الإلكتروني'},
   {key:'alt_contact',    label:'وسيلة تواصل بديلة'},
   {key:'branch_name',    label:'اسم الفرع'},
   {key:'family_size',    label:'عدد أفراد الأسرة'},
@@ -1067,8 +1066,8 @@ const SCHEMA = [
         placeholder:'مثال: محمد أحمد عبد الله الشنّي', hint:'اكتب الاسم كما في الهوية', maxlength:80, autocomplete:'name'},
       {key:'id_number', label:'رقم الهوية', type:'text', required:true, placeholder:'مثال: 901234567',
         hint:'رقم الهوية أو جواز السفر', maxlength:20, inputmode:'numeric'},
-      {key:'birth_year', label:'سنة الميلاد', type:'number', required:true, min:1930, max:2015,
-        placeholder:'1985', hint:'سنة الميلاد فقط'},
+      {key:'birth_date', label:'تاريخ الميلاد الكامل', type:'date', required:true,
+        hint:'أدخل اليوم والشهر والسنة كما في الوثيقة الرسمية.'},
       {key:'gender', label:'الجنس', type:'radio', required:true, span:2, options:['ذكر','أنثى']},
       {key:'relation', label:'صفة مقدم البيانات', type:'select', required:true, span:2,
         options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','معيل لأرملة شهيد (يُدخل بيانات الأرملة)','أخرى'],
@@ -1081,8 +1080,6 @@ const SCHEMA = [
         hint:'بصيغة 05xxxxxxxx أو +9705xxxxxxxx', maxlength:20, autocomplete:'tel'},
       {key:'whatsapp', label:'رقم واتساب', type:'tel', required:false, placeholder:'إن كان مختلفًا عن الجوال',
         maxlength:20, autocomplete:'tel'},
-      {key:'email', label:'البريد الإلكتروني', type:'email', required:false, span:2,
-        placeholder:'name@example.com', maxlength:80, autocomplete:'email'},
       {key:'alt_contact', label:'وسيلة تواصل بديلة', type:'text', required:false, span:2,
         placeholder:'اسم قريب + رقم هاتف', hint:'مفيد عند انقطاع الاتصال أو فقدان الشريحة.', maxlength:100}
     ]
@@ -1105,7 +1102,9 @@ const SCHEMA = [
       {key:'infants_or_pregnant', label:'حالات خاصة', type:'checkbox', required:false, span:2,
         text:'يوجد في الأسرة رضّع أو نساء حوامل'},
       {key:'female_headed', label:'', type:'checkbox', required:false, span:2,
-        text:'الأسرة تعيلها امرأة (بلا عائل رجل)'}
+        text:'الأسرة تعيلها امرأة (بلا عائل رجل)'},
+      {key:'father_status', label:'حالة الوالد', type:'select', required:true, span:2, options:['على قيد الحياة','شهيد','متوفى'], hint:'اختر حالة الوالد لإظهار قسم الأيتام عند اختيار شهيد أو متوفى.'},
+      {key:'orphan_records', label:'اسم اليتيم وبياناته (دون 16 عامًا)', type:'textarea', required:false, span:2, rows:4, maxlength:2000, placeholder:'اسم اليتيم | رقم الهوية | تاريخ الميلاد (YYYY-MM-DD) — كل يتيم في سطر', hint:'أدخل اسم كل يتيم ورقم هويته وتاريخ ميلاده الكامل. مثال: أحمد محمد | 123456789 | 2015-04-23. أضف كل يتيم في سطر مستقل؛ لن تُقبل تواريخ أعمارها 16 عامًا فأكثر.', showIf:(d)=>['شهيد','متوفى'].includes(d.father_status)}
     ]
   },
   {
@@ -1113,9 +1112,9 @@ const SCHEMA = [
     lead:'الموقع الدقيق يختصر وقت التحقق والوصول. اذكر أقرب معلم تعرفه.',
     fields:[
       {key:'governorate', label:'المحافظة', type:'select', required:true,
-        options:['شمال غزة','محافظة غزة','المحافظة الوسطى','خان يونس','رفح','خارج قطاع غزة']},
+        options:['المحافظة الوسطى','خان يونس']},
       {key:'city_or_area', label:'البلدة / الحي / المخيم', type:'text', required:true,
-        placeholder:'مثال: جباليا — البلد، أو مخيم النصيرات', maxlength:60},
+        placeholder:'مثال: بني سهيلا، أو مخيم النصيرات', maxlength:60},
       {key:'current_displacement_location', label:'مكان النزوح الحالي بالتحديد', type:'text', required:false, span:2,
         placeholder:'اسم المخيم أو مركز الإيواء، الحي، والشارع أو أقرب نقطة دالة', maxlength:180,
         hint:'اذكر الموقع الذي يمكن للفريق الوصول إليه. تجنّب تفاصيل دقيقة قد تعرّض الأسرة للخطر.'},
@@ -1326,7 +1325,7 @@ function fieldHTML(f){
   const span = f.span === 2 ? ' span-2' : '';
   const err = state.errors[f.key] || '';
 
-  if(f.type === 'text' || f.type === 'tel' || f.type === 'email' || f.type === 'number'){
+  if(f.type === 'text' || f.type === 'tel' || f.type === 'email' || f.type === 'number' || f.type === 'date'){
     const id = 'f-' + f.key;
     const ac = ' autocomplete="off"';
     const im = f.inputmode ? ' inputmode="' + f.inputmode + '"' : '';
@@ -1351,7 +1350,7 @@ function fieldHTML(f){
 
   if(f.type === 'select'){
     const opts = ['<option value="">— اختر —</option>'].concat(
-      f.options.map(o => '<option value="' + esc(o) + '"' + (v === o ? ' selected' : '') + '>' + esc(o) + '</option>')
+      (f.key === 'top_priority' && Array.isArray(state.data.needs) && state.data.needs.length ? state.data.needs : f.options).map(o => '<option value="' + esc(o) + '"' + (v === o ? ' selected' : '') + '>' + esc(o) + '</option>')
     ).join('');
     return '<div class="field' + span + '" data-field="' + f.key + '"' + hiddenAttr + '>' +
       '<label for="f-' + f.key + '">' + esc(f.label) + req + '</label>' +
@@ -1366,7 +1365,7 @@ function fieldHTML(f){
     const id = 'f-' + f.key;
     return '<div class="field' + span + '" data-field="' + f.key + '"' + hiddenAttr + '>' +
       '<label for="' + id + '">' + esc(f.label) + req + '</label>' +
-      '<textarea id="' + id + '" name="' + f.key + '" rows="3"' +
+      '<textarea id="' + id + '" name="' + f.key + '" rows="' + (f.rows || 3) + '"' +
         (f.maxlength ? ' maxlength="' + f.maxlength + '"' : '') +
         ' placeholder="' + esc(f.placeholder || '') + '"' +
         ' aria-describedby="h-' + f.key + ' e-' + f.key + '"' +
@@ -1634,9 +1633,8 @@ function validateField(key, show){
     }
   }
 
-  if(!msg && f.type === 'email' && v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim())){
-    msg = 'أدخل بريدًا إلكترونيًا صحيحًا';
-  }
+  if(!msg && f.key === 'birth_date' && v && (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v || new Date(v+'T00:00:00Z')>new Date())) msg = 'أدخل تاريخ ميلاد كاملًا وصحيحًا';
+  if(!msg && f.key === 'orphan_records' && v && !String(v).split('\n').every(line=>/^\s*[\p{L}][\p{L}\s-]{1,78}\s*\|\s*[\p{L}\p{N}\/-]{4,20}\s*\|\s*\d{4}-\d{2}-\d{2}\s*$/u.test(line))) msg = 'أدخل كل يتيم في سطر: الاسم | رقم الهوية | تاريخ الميلاد بصيغة سنة-شهر-يوم';
 
   if(!msg && f.key === 'top_priority' && v){
     const selectedNeeds = Array.isArray(state.data.needs) ? state.data.needs : [];
@@ -1973,13 +1971,12 @@ const SERVER_ERROR_MESSAGES = {
   unauthorized: 'مفتاح الاتصال غير مقبول من الخادم.',
   invalid_needs: 'تأكد من أن «الأولوية القصوى» من ضمن الاحتياجات التي اخترتها.',
   invalid_phone: 'تحقق من صيغة رقم الجوال أو واتساب.',
-  invalid_email: 'تحقق من صيغة البريد الإلكتروني.',
-  invalid_id: 'تحقق من رقم الهوية.',
+    invalid_id: 'تحقق من رقم الهوية.',
   id_duplicate: 'رقم الهوية مسجل مسبقًا؛ لا يمكن إنشاء طلب آخر به.',
   husband_already_registered: 'اسم الزوج موجود في قاعدة البيانات؛ لا يمكن تسجيل طلب منفصل باسم الزوجة.',
   husband_name_required: 'أدخل اسم الزوج المسجل مسبقًا للتحقق من عدم تكرار الطلب.',
   validation_unavailable: 'تعذّر التحقق من التكرار الآن. حاول مجددًا لاحقًا.',
-  invalid_number: 'تحقق من الأرقام المدخلة في بيانات الأسرة أو سنة الميلاد.',
+  invalid_number: 'تحقق من الأرقام المدخلة في بيانات الأسرة.',
   invalid_choice: 'أحد الاختيارات غير صالح. راجع بياناتك وحاول مجددًا.',
   consent_required: 'يجب الموافقة على الإقرارين المطلوبين قبل الإرسال.',
   required_fields_missing: 'توجد حقول مطلوبة غير مكتملة.',
