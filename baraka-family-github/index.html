@@ -813,6 +813,14 @@ dialog.modal::backdrop{background:rgba(8,46,35,.45);backdrop-filter:blur(3px)}
             <summary>كيف أعرف أن تحديث بياناتي وصل؟</summary>
             <p>عند الإرسال يظهر لك رقم مرجعي فريد (مثل BRK-2026-48213) مع رسالة تأكيد. يمكنك الاحتفاظ به أو طباعته، واستخدامه عند التواصل معنا.</p>
           </details>
+          <details>
+            <summary>هل يمكن تسجيل نفس رقم الهوية أكثر من مرة؟</summary>
+            <p>لا. يرفض الخادم أي تحديث جديد يحمل رقم هوية مسجّلًا مسبقًا، وتمنع قاعدة البيانات تكراره أيضًا.</p>
+          </details>
+          <details>
+            <summary>أنا زوجة واسم زوجي مسجّل مسبقًا، هل أسجّل باسمي؟</summary>
+            <p>لا. لا يُسمح بتسجيل الزوجة باسمها إذا كان اسم الزوج موجودًا في قاعدة البيانات؛ يُرجى تحديث بيانات الأسرة من خلال السجل المسجّل باسم الزوج.</p>
+          </details>
         </div>
       </section>
     </div>
@@ -1012,11 +1020,12 @@ const COLUMNS = [
   {key:'birth_year',     label:'سنة الميلاد'},
   {key:'gender',         label:'الجنس'},
   {key:'relation',       label:'صفة مقدم البيانات'},
+  {key:'husband_name',   label:'اسم الزوج'},
   {key:'phone',          label:'رقم الجوال'},
   {key:'whatsapp',       label:'رقم واتساب'},
   {key:'email',          label:'البريد الإلكتروني'},
   {key:'alt_contact',    label:'وسيلة تواصل بديلة'},
-  {key:'family_name',    label:'اسم العائلة'},
+  {key:'family_name',    label:'اسم الفرع'},
   {key:'family_size',    label:'عدد أفراد الأسرة'},
   {key:'children_under18',label:'أطفال دون 18'},
   {key:'elderly_60plus', label:'كبار السن 60+'},
@@ -1067,6 +1076,10 @@ const SCHEMA = [
       {key:'relation', label:'صفة مقدم البيانات', type:'select', required:true, span:2,
         options:['رب الأسرة','ربة الأسرة','ابن أو ابنة','زوج أو زوجة','أب أو أم','ممثل عن الأسرة (قريب أو جار)','معيل لأرملة شهيد (يُدخل بيانات الأرملة)','أخرى'],
         hint:'إن كنت تعبّئ نيابة عن الأسرة، اختر «ممثل عن الأسرة». إذا كنت تُدخل بيانات أرملة شهيد نيابة عنها، اختر الخيار المخصص وسجّل بيانات المستفيدة في الحقول.'},
+      {key:'husband_name', label:'اسم الزوج', type:'text', required:false, span:2,
+        placeholder:'الاسم الكامل للزوج', maxlength:80,
+        hint:'يظهر للإناث فقط. اتركه فارغًا لغير المتزوجات، ومطلوب عند اختيار الصفة «زوج أو زوجة». لا يمكن تسجيل الزوجة باسمها إذا كان اسم الزوج مسجلًا مسبقًا في قاعدة البيانات.',
+        showIf:(d)=>d.gender==='أنثى'},
       {key:'phone', label:'رقم الجوال', type:'tel', required:true, placeholder:'05xxxxxxxx',
         hint:'بصيغة 05xxxxxxxx أو +9705xxxxxxxx', maxlength:20, autocomplete:'tel'},
       {key:'whatsapp', label:'رقم واتساب', type:'tel', required:false, placeholder:'إن كان مختلفًا عن الجوال',
@@ -1081,8 +1094,8 @@ const SCHEMA = [
     id:'family', num:'02', title:'بيانات الأسرة',
     lead:'هذه الأرقام هي أساس ترتيب الأولوية، فاذكرها بدقة قدر الإمكان.',
     fields:[
-      {key:'family_name', label:'اسم العائلة', type:'text', required:true, span:2,
-        placeholder:'بركة', hint:'هذا النموذج مخصص لعائلة بركة؛ يمكنك تعديل اسم العائلة عند الحاجة.', maxlength:60, defaultValue:'بركة'},
+      {key:'family_name', label:'اسم الفرع', type:'text', required:true, span:2,
+        placeholder:'اكتب اسم الفرع', hint:'اسم الفرع الذي تنتمي إليه الأسرة داخل عائلة بركة (وليس اسم العائلة).', maxlength:60},
       {key:'family_size', label:'عدد أفراد الأسرة المقيمين معك', type:'number', required:true, min:1, max:40,
         placeholder:'6', hint:'بما فيهم أنت'},
       {key:'children_under18', label:'عدد الأطفال دون 18 سنة', type:'number', required:true, min:0, max:30, placeholder:'3'},
@@ -1174,7 +1187,7 @@ const LS_DRAFT = 'baraka_draft_v1';
 const LS_LOG = 'baraka_log_v1';
 const state = {
   chapter: 0,
-  data: {family_name:'بركة'},
+  data: {},
   errors: {},
   maxReached: 0,
   submitting: false,
@@ -1197,6 +1210,13 @@ function clean(v){
     .replace(/[ \t]+/g, ' ')
     .trim();
 }
+function normArabic(v){
+  return String(v == null ? '' : v)
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+const REJECTED_FAMILY_NAMES = ['بركه','عايله بركه','ال بركه','البركه'];
 function getField(key){
   for(const c of SCHEMA){
     const f = (c.fields||[]).find(x=>x.key===key);
@@ -1283,7 +1303,10 @@ function restoreDraft(){
     storageRemove(LS_DRAFT);
     return false;
   }
-  state.data = Object.assign({family_name:'بركة'}, d.data || {});
+  const restored = Object.assign({}, d.data || {});
+  // التوافق مع المسودات القديمة: «بركة» كانت اسم العائلة الافتراضي وليست اسم فرع
+  if(REJECTED_FAMILY_NAMES.indexOf(normArabic(restored.family_name)) >= 0) restored.family_name = '';
+  state.data = restored;
   // زمن البدء يُحتسب من لحظة فتح الاستمارة في هذه الجلسة، لا من عمر المسودة
   state.startedAt = Date.now();
   if(typeof d.chapter === 'number' && d.chapter >= 0 && d.chapter < SCHEMA.length){
@@ -1457,6 +1480,10 @@ function bindFields(host){
         if(key === 'needs' && state.data.top_priority){
           validateField('top_priority', true);
         }
+        if((key === 'gender' || key === 'relation') && state.data.gender === 'أنثى'){
+          const hv = state.data.husband_name;
+          if((state.data.relation === 'زوج أو زوجة') || (hv && String(hv).trim())) validateField('husband_name', true);
+        }
         updateConditional();
         updateProgress();
         scheduleSave();
@@ -1536,6 +1563,14 @@ function validateField(key, show){
 
   if(!msg && f.type === 'text' && f.key === 'id_number' && v && String(v).trim().length < 4){
     msg = 'رقم الهوية غير مكتمل';
+  }
+
+  if(!msg && f.key === 'husband_name' && state.data.gender === 'أنثى' && state.data.relation === 'زوج أو زوجة'){
+    if(!v || !String(v).trim()) msg = 'أدخل اسم الزوج';
+  }
+
+  if(!msg && f.key === 'family_name' && v && REJECTED_FAMILY_NAMES.indexOf(normArabic(v)) >= 0){
+    msg = 'اكتب اسم الفرع بدلًا من اسم العائلة';
   }
 
   if(msg) state.errors[key] = msg;
@@ -1742,6 +1777,7 @@ function buildPayload(){
     if(c.key in payload) return;
     const f = getField(c.key);
     let v = state.data[c.key];
+    if(c.key === 'husband_name' && state.data.gender !== 'أنثى') v = '';
     if(f && f.type === 'checks' && Array.isArray(v)) v = v.join('، ');
     if(f && f.type === 'checkbox') v = v === true ? 'نعم' : 'لا';
     payload[c.key] = clean(v == null ? '' : v);
@@ -1850,7 +1886,11 @@ const SERVER_ERROR_MESSAGES = {
   consent_required: 'يجب الموافقة على الإقرارين المطلوبين قبل الإرسال.',
   required_fields_missing: 'توجد حقول مطلوبة غير مكتملة.',
   payload_too_large: 'حجم البيانات المدخلة أكبر من الحد المسموح.',
-  invalid_submission: 'تعذّر التحقق من الإرسال (قد يكون الوقت قصيرًا جدًا أو انتهت صلاحية الجلسة). أعد المحاولة بعد ثوانٍ.'
+  invalid_submission: 'تعذّر التحقق من الإرسال (قد يكون الوقت قصيرًا جدًا أو انتهت صلاحية الجلسة). أعد المحاولة بعد ثوانٍ.',
+  duplicate_id: 'رقم الهوية هذا مسجّل مسبقًا في قاعدة البيانات؛ لا يُسمح بتسجيل نفس رقم الهوية مرتين.',
+  wife_under_husband: 'لا يمكن تسجيل الزوجة باسمها لأن اسم الزوج مسجّل مسبقًا في قاعدة البيانات. حدّث بيانات الأسرة من خلال سجل الزوج.',
+  husband_required: 'يرجى إدخال اسم الزوج عند اختيار الصفة «زوج أو زوجة».',
+  invalid_family_name: 'اكتب اسم الفرع بدلًا من اسم العائلة؛ لا تُستخدم «بركة» كاسم للفرع.'
 };
 
 async function sendToSupabase(payload){
@@ -1873,7 +1913,7 @@ async function sendToSupabase(payload){
         error: SERVER_ERROR_MESSAGES[result.error] || 'تعذّر إرسال تحديث البيانات إلى قاعدة البيانات.'
       };
     }
-    return {sent:true, verified:true};
+    return {sent:true, verified:true, duplicate:!!result.duplicate};
   }catch(_error){
     const isNonHttps = window.location && window.location.protocol !== 'https:';
     return {
@@ -1909,7 +1949,11 @@ function showDone(payload, result){
 
   const alertBox = $('#done-alert');
   if(result.sent){
-    if(result.verified){
+    if(result.duplicate){
+      alertBox.innerHTML = '<div class="alert alert--ok">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="M22 4 12 14l-3-3"/></svg>' +
+        '<span><strong>هذا التحديث مسجّل مسبقًا.</strong> وردنا سابقًا تحديث مطابق بالرقم المرجعي نفسه، ولم يُنشأ سجل جديد.</span></div>';
+    }else if(result.verified){
       alertBox.innerHTML = '<div class="alert alert--ok">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="M22 4 12 14l-3-3"/></svg>' +
         '<span><strong>تم التحقق من الاستلام.</strong> وصل تحديث بياناتك إلى سجل عائلة بركة، ورقمه المرجعي محفوظ.</span></div>';
@@ -2083,7 +2127,7 @@ function bindGlobal(){
     download('baraka-family-' + state.lastPayload.ref + '.csv', toCSV([state.lastPayload]));
   });
   $('#btn-again').addEventListener('click', () => {
-    state.data = {family_name:'بركة'};
+    state.data = {};
     state.errors = {};
     state.maxReached = 0;
     state.chapter = 0;
@@ -2123,7 +2167,7 @@ function bindGlobal(){
     if(!window.confirm('سيتم حذف المسودة وسجل التحديثات من هذا المتصفح نهائيًا. متابعة؟')) return;
     storageRemove(LS_DRAFT);
     storageRemove(LS_LOG);
-    state.data = {family_name:'بركة'};
+    state.data = {};
     state.errors = {};
     state.chapter = 0;
     state.maxReached = 0;
@@ -2138,7 +2182,7 @@ function bindGlobal(){
     discard.addEventListener('click', () => {
       if(!window.confirm('حذف المسودة المحفوظة على هذا الجهاز؟')) return;
       storageRemove(LS_DRAFT);
-      state.data = {family_name:'بركة'};
+      state.data = {};
       state.errors = {};
       state.chapter = 0;
       state.maxReached = 0;
@@ -2218,7 +2262,7 @@ function renderResumeBar(){
   });
   $('#btn-discard').addEventListener('click', () => {
     storageRemove(LS_DRAFT);
-    state.data = {family_name:'بركة'};
+    state.data = {};
     state.chapter = 0;
     renderResumeBar();
     toast('حُذفت المسودة');
