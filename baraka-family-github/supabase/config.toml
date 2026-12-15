@@ -1,2 +1,5 @@
 [functions.baraka-family-submit]
 verify_jwt = false
+
+[functions.baraka-id-check]
+verify_jwt = false
