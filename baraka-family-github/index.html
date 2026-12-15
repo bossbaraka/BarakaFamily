@@ -1103,8 +1103,6 @@ const SCHEMA = [
         text:'يوجد في الأسرة رضّع أو نساء حوامل'},
       {key:'female_headed', label:'', type:'checkbox', required:false, span:2,
         text:'الأسرة تعيلها امرأة (بلا عائل رجل)'},
-      {key:'father_status', label:'حالة الوالد', type:'select', required:true, span:2, options:['على قيد الحياة','شهيد','متوفى'], hint:'اختر حالة الوالد لإظهار قسم الأيتام عند اختيار شهيد أو متوفى.'},
-      {key:'orphan_records', label:'اسم اليتيم وبياناته (دون 16 عامًا)', type:'textarea', required:false, span:2, rows:4, maxlength:2000, placeholder:'اسم اليتيم | رقم الهوية | تاريخ الميلاد (YYYY-MM-DD) — كل يتيم في سطر', hint:'أدخل اسم كل يتيم ورقم هويته وتاريخ ميلاده الكامل. مثال: أحمد محمد | 123456789 | 2015-04-23. أضف كل يتيم في سطر مستقل؛ لن تُقبل تواريخ أعمارها 16 عامًا فأكثر.', showIf:(d)=>['شهيد','متوفى'].includes(d.father_status)}
     ]
   },
   {
@@ -1634,7 +1632,6 @@ function validateField(key, show){
   }
 
   if(!msg && f.key === 'birth_date' && v && (!/^\d{4}-\d{2}-\d{2}$/.test(String(v)) || new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v || new Date(v+'T00:00:00Z')>new Date())) msg = 'أدخل تاريخ ميلاد كاملًا وصحيحًا';
-  if(!msg && f.key === 'orphan_records' && v && !String(v).split('\n').every(line=>/^\s*[\p{L}][\p{L}\s-]{1,78}\s*\|\s*[\p{L}\p{N}\/-]{4,20}\s*\|\s*\d{4}-\d{2}-\d{2}\s*$/u.test(line))) msg = 'أدخل كل يتيم في سطر: الاسم | رقم الهوية | تاريخ الميلاد بصيغة سنة-شهر-يوم';
 
   if(!msg && f.key === 'top_priority' && v){
     const selectedNeeds = Array.isArray(state.data.needs) ? state.data.needs : [];
